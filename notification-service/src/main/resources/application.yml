@@ -1,6 +1,62 @@
+server:
+  port: 8085
+
 spring:
   application:
     name: notification-service
+  datasource:
+    url: jdbc:postgresql://localhost:5432/cloudinator_db
+    username: postgres
+    password: 12345
+    driver-class-name: org.postgresql.Driver
 
-server:
-  port: 8083
+  jpa:
+    hibernate:
+      ddl-auto: none
+    show-sql: false
+
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    validate-on-migrate: true
+    baseline-on-migrate: true
+
+  kafka:
+    bootstrap-servers: localhost:9092
+    consumer:
+      group-id: notification-service
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.springframework.kafka.support.serializer.JsonDeserializer
+      properties:
+        spring.json.trusted.packages: "*"
+
+  mail:
+    host: smtp.sendgrid.net
+    port: 587
+    username: apikey
+    password: ${SENDGRID_API_KEY:dummy-sendgrid-key}
+    properties:
+      mail:
+        smtp:
+          auth: true
+          starttls:
+            enable: true
+
+notification:
+  email:
+    from: noreply@paas.com
+    from-name: PaaS Platform
+  slack:
+    webhook-url: ${SLACK_WEBHOOK_URL:https://hooks.slack.com/dummy}
+  twilio:
+    account-sid: ${TWILIO_ACCOUNT_SID:dummy-account-sid}
+    auth-token: ${TWILIO_AUTH_TOKEN:dummy-auth-token}
+    from-number: ${TWILIO_FROM_NUMBER:+1234567890}
+
+  
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics

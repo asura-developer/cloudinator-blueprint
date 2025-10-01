@@ -1,0 +1,41 @@
+version: '3.8'
+
+services:
+  # Docker Registry (Self-Hosted)
+  docker-registry:
+    image: registry:2
+    container_name: docker-registry
+    ports:
+      - "5000:5000"
+    environment:
+      REGISTRY_STORAGE_FILESYSTEM_ROOTDIRECTORY: /var/lib/registry
+      REGISTRY_AUTH: htpasswd
+      REGISTRY_AUTH_HTPASSWD_PATH: /auth/htpasswd
+      REGISTRY_AUTH_HTPASSWD_REALM: Registry Realm
+    volumes:
+      - registry-data:/var/lib/registry
+      - ./registry-auth:/auth
+    networks:
+      - paas-network
+
+  # Nexus Repository Manager
+  nexus:
+    image: sonatype/nexus3:latest
+    container_name: nexus
+    ports:
+      - "8081:8081"
+      - "8082:8082"  # Docker registry port
+    environment:
+      INSTALL4J_ADD_VM_PARAMS: "-Xms512m -Xmx512m -XX:MaxDirectMemorySize=273m -Djava.util.prefs.userRoot=/nexus-data/javaprefs -Djava.util.prefs.systemRoot=/nexus-data/javaprefs"
+    volumes:
+      - nexus-data:/nexus-data
+    networks:
+      - paas-network
+
+volumes:
+  registry-data:
+  nexus-data:
+
+networks:
+  paas-network:
+    driver: bridge

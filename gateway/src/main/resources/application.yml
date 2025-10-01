@@ -36,7 +36,7 @@ spring:
             - TokenRelay=
             - RewritePath=/oauth2/(?<segment>.*),/$\{segment}
         - id: webapp-bff
-          uri: http://localhost:3001
+          uri: http://localhost:3000
           predicates:
             - Path=/**
 
@@ -73,7 +73,14 @@ client-permit-matchers: >
   /error/**,
   /identity/**
   
-  
+eureka:
+  client:
+    service-url:
+      defaultZone: http://localhost:8761/eureka/
+    register-with-eureka: true
+    fetch-registry: true
+  instance:
+    prefer-ip-address: true
 
 #spring:
 #  application:

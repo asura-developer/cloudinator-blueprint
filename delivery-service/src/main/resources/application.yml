@@ -1,5 +1,87 @@
+server:
+  port: 8084
+
 spring:
   application:
     name: delivery-service
-server:
-  port: 8084
+  datasource:
+    url: jdbc:postgresql://localhost:5432/cloudinator_db
+    username: postgres
+    password: 12345
+    driver-class-name: org.postgresql.Driver
+    hikari:
+      maximum-pool-size: 20
+      minimum-idle: 5
+
+  jpa:
+    hibernate:
+      ddl-auto: none
+    show-sql: false
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+
+  kafka:
+    bootstrap-servers: localhost:9092
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+    consumer:
+      group-id: deployment-service
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.springframework.kafka.support.serializer.JsonDeserializer
+      properties:
+        spring.json.trusted.packages: "*"
+
+# Kubernetes Configuration
+kubernetes:
+  config-path: ${HOME}/.kube/config
+  namespace-prefix: paas-
+
+# Docker Configuration
+docker:
+  # For Unix/Linux/Mac: unix:///var/run/docker.sock
+  # For Windows: npipe:////./pipe/docker_engine
+  # For TCP: tcp://localhost:2375
+  host: tcp://localhost:2375
+  registry:
+    url: localhost:5000
+    username: admin
+    password: admin
+    insecure: true
+
+# Jenkins Configuration (self-hosted)
+jenkins:
+  url: http://localhost:8080
+  username: ${JENKINS_USERNAME:admin}
+  token: ${JENKINS_TOKEN:119a8bec25423fa89f0949dd3972d7fc1c}
+  job-template: paas-build-template
+
+# Nexus Configuration (replaces S3)
+nexus:
+  url: http://localhost:8081
+  username: admin
+  password: admin123
+  repository:
+    raw: paas-artifacts
+    docker: docker-hosted
+
+# Git Configuration
+git:
+  workspace-base-path: /tmp/paas-workspaces
+  clone-timeout-seconds: 300
+
+# Build Configuration
+build:
+  workspace-cleanup: true
+  max-concurrent-builds: 5
+  timeout-minutes: 30
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  health:
+    kubernetes:
+      enabled: true
