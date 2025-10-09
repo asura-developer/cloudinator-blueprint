@@ -20,4 +20,6 @@ public interface DeploymentService {
 
     void cancelDeployment(Long id);
 
+    DeploymentDTO createDeploymentWithStrategy(CreateDeploymentRequest request);
+
 }

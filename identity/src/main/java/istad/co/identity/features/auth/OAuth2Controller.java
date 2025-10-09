@@ -13,6 +13,9 @@ public class OAuth2Controller {
         return "oauth2/login";
     }
 
-
+    @GetMapping("/register")
+    String viewRegister() {
+        return "oauth2/register";
+    }
 
 }

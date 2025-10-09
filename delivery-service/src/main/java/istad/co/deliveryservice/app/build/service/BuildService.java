@@ -2,119 +2,79 @@ package istad.co.deliveryservice.app.build.service;
 
 import com.github.dockerjava.api.DockerClient;
 import com.github.dockerjava.api.command.BuildImageCmd;
-import com.github.dockerjava.api.command.PushImageCmd;
-import com.github.dockerjava.api.model.AuthConfig;
 import com.github.dockerjava.api.model.BuildResponseItem;
-import com.github.dockerjava.core.DefaultDockerClientConfig;
-import com.github.dockerjava.core.DockerClientImpl;
-import com.github.dockerjava.httpclient5.ApacheDockerHttpClient;
 import com.github.dockerjava.core.command.BuildImageResultCallback;
 import com.github.dockerjava.core.command.PushImageResultCallback;
-import istad.co.deliveryservice.app.nexus.service.NexusService;
+import istad.co.deliveryservice.app.build.repository.BuildCacheRepository;
+import istad.co.deliveryservice.app.build.repository.BuildConfigurationRepository;
+import istad.co.deliveryservice.domain.BuildCache;
+import istad.co.deliveryservice.domain.BuildConfiguration;
 import istad.co.deliveryservice.domain.Deployment;
 import istad.co.deliveryservice.exception.BuildException;
-import jakarta.annotation.PostConstruct;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.hc.core5.http.ParseException;
 import org.eclipse.jgit.api.Git;
 import org.eclipse.jgit.api.errors.GitAPIException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStreamReader;
 import java.nio.file.Files;
-import java.nio.file.Path;
-import java.time.Duration;
-import java.util.HashSet;
-import java.util.Set;
+import java.security.MessageDigest;
+import java.time.LocalDateTime;
+import java.util.*;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 
 @Service
 @Slf4j
+@RequiredArgsConstructor
 public class BuildService {
 
-    @Value("${docker.host:unix:///var/run/docker.sock}")
-    private String dockerHost;
+    private final BuildConfigurationRepository buildConfigRepository;
+    private final BuildCacheRepository buildCacheRepository;
+    private final DockerClient dockerClient;
 
-    @Value("${docker.registry.url}")
-    private String registryUrl;
+    @Value("${build.cache.enabled:true}")
+    private boolean cacheEnabled;
 
-    @Value("${docker.registry.username}")
-    private String registryUsername;
+    @Value("${build.max-concurrent-builds:5}")
+    private int maxConcurrentBuilds;
 
-    @Value("${docker.registry.password}")
-    private String registryPassword;
+    @Value("${docker.registry.url:localhost:5000}")
+    private String dockerRegistryUrl;
 
-    @Value("${docker.registry.insecure:false}")
-    private boolean registryInsecure;
+    private final Semaphore buildSemaphore = new Semaphore(5);
 
-    @Value("${git.workspace-base-path}")
-    private String workspaceBasePath;
-
-    @Value("${build.timeout-minutes:30}")
-    private int buildTimeoutMinutes;
-
-    private final NexusService nexusService;
-    private DockerClient dockerClient;
-
-    public BuildService(NexusService nexusService) {
-        this.nexusService = nexusService;
-    }
-
-    @PostConstruct
-    private void initializeDockerClient() {
-        DefaultDockerClientConfig config = DefaultDockerClientConfig.createDefaultConfigBuilder()
-                .withDockerHost(dockerHost)
-                .build();
-
-        ApacheDockerHttpClient httpClient = new ApacheDockerHttpClient.Builder()
-                .dockerHost(config.getDockerHost())
-                .sslConfig(config.getSSLConfig())
-                .maxConnections(100)
-                .connectionTimeout(Duration.ofSeconds(30))
-                .responseTimeout(Duration.ofSeconds(45))
-                .build();
-
-        this.dockerClient = DockerClientImpl.getInstance(config, httpClient);
-
-        log.info("Docker client initialized with host: {}", dockerHost);
-    }
+    private static final String WORKSPACE_BASE_PATH = "/tmp/paas-workspaces";
 
     /**
-     * Clone Git repository
+     * Clone repository from Git
      */
     public File cloneRepository(Deployment deployment) throws BuildException {
         try {
-            String workspacePath = String.format("%s/project-%d/deployment-%d",
-                    workspaceBasePath, deployment.getProjectId(), deployment.getId());
+            File workspace = new File(String.format("%s/project-%d/deployment-%d",
+                    WORKSPACE_BASE_PATH, deployment.getProjectId(), deployment.getId()));
 
-            File workspaceDir = new File(workspacePath);
-            if (workspaceDir.exists()) {
-                deleteDirectory(workspaceDir.toPath());
+            if (workspace.exists()) {
+                deleteDirectory(workspace);
             }
-            workspaceDir.mkdirs();
+            workspace.mkdirs();
 
-            log.info("Cloning repository: {} to {}", deployment.getRepositoryUrl(), workspacePath);
+            log.info("Cloning repository: {} to {}", deployment.getRepositoryUrl(), workspace.getAbsolutePath());
 
-            Git git = Git.cloneRepository()
+            Git.cloneRepository()
                     .setURI(deployment.getRepositoryUrl())
-                    .setDirectory(workspaceDir)
+                    .setDirectory(workspace)
                     .setBranch(deployment.getBranch())
-                    .setTimeout(300) // 5 minutes
-                    .call();
-
-            // Checkout specific commit if provided
-            if (deployment.getCommitSha() != null) {
-                git.checkout()
-                        .setName(deployment.getCommitSha())
-                        .call();
-            }
-
-            git.close();
+                    .call()
+                    .close();
 
             log.info("Repository cloned successfully");
-            return workspaceDir;
+            return workspace;
 
         } catch (GitAPIException | IOException e) {
             throw new BuildException("Failed to clone repository: " + e.getMessage(), e);
@@ -122,100 +82,50 @@ public class BuildService {
     }
 
     /**
-     * Install dependencies based on project type
+     * Install project dependencies
      */
     public void installDependencies(Deployment deployment, File workspace) throws BuildException {
+        log.info("Installing dependencies for project type: {}", deployment.getProjectType());
+
         try {
-            log.info("Installing dependencies for project type: {}", deployment.getProjectType());
+            String command = switch (deployment.getProjectType()) {
+                case "REACT", "VUE", "NEXTJS" -> detectPackageManager(workspace) + " install";
+                case "SPRING_BOOT" -> "mvn dependency:resolve";
+                case "PYTHON" -> "pip install -r requirements.txt";
+                default -> null;
+            };
 
-            ProcessBuilder processBuilder;
-
-            switch (deployment.getProjectType()) {
-                case "NODEJS":
-                case "REACT":
-                case "NEXTJS":
-                case "VUE":
-                    // NPM install
-                    processBuilder = new ProcessBuilder("npm", "install");
-                    break;
-
-                case "SPRING_BOOT":
-                    // Maven install
-                    processBuilder = new ProcessBuilder("mvn", "clean", "install", "-DskipTests");
-                    break;
-
-                case "PYTHON":
-                    // Pip install
-                    processBuilder = new ProcessBuilder("pip", "install", "-r", "requirements.txt");
-                    break;
-
-                default:
-                    log.info("No dependency installation needed for project type: {}", deployment.getProjectType());
-                    return;
-            }
-
-            processBuilder.directory(workspace);
-            processBuilder.redirectErrorStream(true);
-
-            Process process = processBuilder.start();
-            boolean finished = process.waitFor(buildTimeoutMinutes, TimeUnit.MINUTES);
-
-            if (!finished) {
-                process.destroy();
-                throw new BuildException("Dependency installation timed out");
-            }
-
-            if (process.exitValue() != 0) {
-                throw new BuildException("Dependency installation failed with exit code: " + process.exitValue());
+            if (command != null) {
+                executeCommand(command, workspace, 300); // 5 minutes timeout
             }
 
             log.info("Dependencies installed successfully");
 
-        } catch (IOException | InterruptedException e) {
+        } catch (Exception e) {
             throw new BuildException("Failed to install dependencies: " + e.getMessage(), e);
         }
     }
 
     /**
-     * Build project based on type
+     * Build the project
      */
     public void buildProject(Deployment deployment, File workspace) throws BuildException {
-        try {
-            log.info("Building project for type: {}", deployment.getProjectType());
+        log.info("Building project type: {}", deployment.getProjectType());
 
+        try {
             String buildCommand = deployment.getBuildCommand();
+
             if (buildCommand == null || buildCommand.isEmpty()) {
                 buildCommand = getDefaultBuildCommand(deployment.getProjectType());
             }
 
-            if (buildCommand == null) {
-                log.info("No build command needed for project type: {}", deployment.getProjectType());
-                return;
-            }
-
-            String[] commands = buildCommand.split(" ");
-            ProcessBuilder processBuilder = new ProcessBuilder(commands);
-            processBuilder.directory(workspace);
-            processBuilder.redirectErrorStream(true);
-
-            Process process = processBuilder.start();
-            boolean finished = process.waitFor(buildTimeoutMinutes, TimeUnit.MINUTES);
-
-            if (!finished) {
-                process.destroy();
-                throw new BuildException("Build timed out");
-            }
-
-            if (process.exitValue() != 0) {
-                throw new BuildException("Build failed with exit code: " + process.exitValue());
+            if (buildCommand != null) {
+                executeCommand(buildCommand, workspace, 600); // 10 minutes timeout
             }
 
             log.info("Project built successfully");
 
-            // Upload build artifacts to Nexus
-            uploadBuildArtifacts(deployment, workspace);
-
-        } catch (IOException | InterruptedException e) {
+        } catch (Exception e) {
             throw new BuildException("Failed to build project: " + e.getMessage(), e);
         }
     }
@@ -224,42 +134,46 @@ public class BuildService {
      * Create Docker image
      */
     public String createDockerImage(Deployment deployment, File workspace) throws BuildException {
+        log.info("Creating Docker image for deployment: {}", deployment.getId());
+
         try {
-            String imageTag = String.format("%s/project-%d:%s",
-                    registryUrl, deployment.getProjectId(), deployment.getCommitSha());
+            buildSemaphore.acquire();
 
-            log.info("Creating Docker image: {}", imageTag);
+            try {
+                BuildConfiguration config = getBuildConfiguration(deployment.getProjectId());
 
-            // Create Dockerfile if not exists
-            File dockerfile = new File(workspace, "Dockerfile");
-            if (!dockerfile.exists()) {
-                createDefaultDockerfile(deployment, workspace);
+                // Check cache
+                if (cacheEnabled && config.getCacheEnabled()) {
+                    String cacheHash = calculateCacheHash(workspace, deployment.getProjectType());
+                    Optional<BuildCache> cache = buildCacheRepository.findValidCache(
+                            deployment.getProjectId(),
+                            cacheHash,
+                            LocalDateTime.now()
+                    );
+
+                    if (cache.isPresent()) {
+                        log.info("Build cache hit! Using cached image");
+                        updateCacheUsage(cache.get());
+                        return cache.get().getCacheLocation();
+                    }
+                }
+
+                String imageTag = buildDockerImage(deployment, workspace, config);
+
+                // Cache the build
+                if (cacheEnabled && config.getCacheEnabled()) {
+                    cacheBuild(deployment.getProjectId(), imageTag, workspace, deployment.getProjectType());
+                }
+
+                return imageTag;
+
+            } finally {
+                buildSemaphore.release();
             }
 
-            Set<String> tags = new HashSet<>();
-            tags.add(imageTag);
-
-            BuildImageCmd buildImageCmd = dockerClient.buildImageCmd()
-                    .withDockerfile(dockerfile)
-                    .withBaseDirectory(workspace)
-                    .withTags(tags)
-                    .withNoCache(false)
-                    .withPull(true);
-
-            String imageId = buildImageCmd.exec(new BuildImageResultCallback() {
-                @Override
-                public void onNext(BuildResponseItem item) {
-                    if (item.getStream() != null) {
-                        log.debug("Docker build: {}", item.getStream().trim());
-                    }
-                    super.onNext(item);
-                }
-            }).awaitImageId();
-
-            log.info("Docker image created successfully: {}", imageTag);
-
-            return imageTag;
-
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new BuildException("Build interrupted", e);
         } catch (Exception e) {
             throw new BuildException("Failed to create Docker image: " + e.getMessage(), e);
         }
@@ -269,157 +183,353 @@ public class BuildService {
      * Push Docker image to registry
      */
     public void pushToRegistry(String imageTag) throws BuildException {
+        log.info("Pushing image to registry: {}", imageTag);
+
         try {
-            log.info("Pushing image to registry: {}", imageTag);
-
-            AuthConfig authConfig = new AuthConfig()
-                    .withUsername(registryUsername)
-                    .withPassword(registryPassword)
-                    .withRegistryAddress(registryUrl);
-
-            PushImageCmd pushImageCmd = dockerClient.pushImageCmd(imageTag)
-                    .withAuthConfig(authConfig);
-
-            pushImageCmd.exec(new PushImageResultCallback())
+            dockerClient.pushImageCmd(imageTag)
+                    .exec(new PushImageResultCallback())
                     .awaitCompletion(10, TimeUnit.MINUTES);
 
-            log.info("Image pushed successfully to registry");
+            log.info("Image pushed successfully");
 
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new BuildException("Failed to push image: " + e.getMessage(), e);
         } catch (Exception e) {
-            throw new BuildException("Failed to push image: " + e.getMessage(), e);
+            throw new BuildException("Failed to push image to registry: " + e.getMessage(), e);
         }
     }
 
     /**
-     * Upload build artifacts to Nexus
+     * Cleanup workspace directory
      */
-    private void uploadBuildArtifacts(Deployment deployment, File workspace) {
+    public void cleanupWorkspace(Deployment deployment) {
         try {
-            // Upload build output directory
-            String outputDir = deployment.getOutputDirectory() != null
-                    ? deployment.getOutputDirectory()
-                    : getDefaultOutputDirectory(deployment.getProjectType());
+            File workspace = new File(String.format("%s/project-%d/deployment-%d",
+                    WORKSPACE_BASE_PATH, deployment.getProjectId(), deployment.getId()));
 
-            if (outputDir != null) {
-                File buildOutput = new File(workspace, outputDir);
-                if (buildOutput.exists() && buildOutput.isDirectory()) {
-                    zipAndUpload(buildOutput, deployment.getProjectId().toString(),
-                            deployment.getId().toString());
-                }
+            if (workspace.exists()) {
+                deleteDirectory(workspace);
+                log.info("Workspace cleaned up: {}", workspace.getAbsolutePath());
             }
 
         } catch (Exception e) {
-            log.warn("Failed to upload build artifacts: {}", e.getMessage());
+            log.warn("Failed to cleanup workspace: {}", e.getMessage());
         }
     }
 
-    private void zipAndUpload(File directory, String projectId, String deploymentId) throws IOException {
-        // Create zip file
-        File zipFile = File.createTempFile("build-", ".zip");
+    /**
+     * Build Docker image with configuration
+     */
+    private String buildDockerImage(Deployment deployment, File workspace,
+                                    BuildConfiguration config) throws BuildException {
         try {
-            // Zip directory (implement zipping logic)
-            log.info("Uploading build artifacts to Nexus");
-            nexusService.uploadArtifact(zipFile, projectId, deploymentId);
-        } catch (ParseException e) {
-            throw new RuntimeException(e);
-        } finally {
-            zipFile.delete();
+            String imageTag = String.format("%s/project-%d:%s",
+                    dockerRegistryUrl, deployment.getProjectId(), deployment.getCommitSha());
+
+            log.info("Building Docker image: {}", imageTag);
+
+            File dockerfile = new File(workspace, config.getDockerfilePath());
+            if (!dockerfile.exists()) {
+                dockerfile = createOptimizedDockerfile(deployment, workspace);
+            }
+
+            BuildImageCmd buildCmd = dockerClient.buildImageCmd()
+                    .withDockerfile(dockerfile)
+                    .withBaseDirectory(new File(workspace, config.getDockerContext()))
+                    .withTags(new HashSet<>(Arrays.asList(imageTag)))
+                    .withNoCache(false)
+                    .withPull(true)
+                    .withRemove(true);
+
+            if (config.getUseBuildkit()) {
+                buildCmd.withBuildArg("DOCKER_BUILDKIT", "1");
+            }
+
+            if (config.getBuildArgs() != null) {
+                Map<String, String> buildArgs = parseBuildArgs(config.getBuildArgs());
+                buildArgs.forEach(buildCmd::withBuildArg);
+            }
+
+            String imageId = buildCmd.exec(new BuildImageResultCallback() {
+                @Override
+                public void onNext(BuildResponseItem item) {
+                    if (item.getStream() != null) {
+                        log.debug("Build: {}", item.getStream().trim());
+                    }
+                    super.onNext(item);
+                }
+            }).awaitImageId();
+
+            log.info("Docker image built successfully: {}", imageTag);
+            return imageTag;
+
+        } catch (Exception e) {
+            throw new BuildException("Failed to build Docker image: " + e.getMessage(), e);
         }
     }
 
+    /**
+     * Create optimized Dockerfile based on project type
+     */
+    private File createOptimizedDockerfile(Deployment deployment, File workspace) throws IOException {
+        String dockerfileContent = generateOptimizedDockerfile(
+                deployment.getProjectType(),
+                detectPackageManager(workspace)
+        );
+
+        File dockerfile = new File(workspace, "Dockerfile");
+        Files.writeString(dockerfile.toPath(), dockerfileContent);
+
+        log.info("Created optimized Dockerfile for: {}", deployment.getProjectType());
+        return dockerfile;
+    }
+
+    /**
+     * Generate optimized Dockerfile content
+     */
+    private String generateOptimizedDockerfile(String projectType, String packageManager) {
+        return switch (projectType) {
+            case "REACT", "VUE", "NEXTJS" -> generateNodeDockerfile(packageManager);
+            case "SPRING_BOOT" -> generateSpringBootDockerfile();
+            case "PYTHON" -> generatePythonDockerfile();
+            default -> generateStaticDockerfile();
+        };
+    }
+
+    private String generateNodeDockerfile(String packageManager) {
+        return """
+            FROM node:18-alpine AS builder
+            WORKDIR /app
+            COPY package*.json ./
+            RUN %s install --frozen-lockfile
+            COPY . .
+            RUN %s run build
+            
+            FROM node:18-alpine AS production
+            WORKDIR /app
+            COPY --from=builder /app/package*.json ./
+            COPY --from=builder /app/node_modules ./node_modules
+            COPY --from=builder /app/build ./build
+            USER node
+            EXPOSE 3000
+            CMD ["node", "build/index.js"]
+            """.formatted(packageManager, packageManager);
+    }
+
+    private String generateSpringBootDockerfile() {
+        return """
+            FROM maven:3.9-eclipse-temurin-17 AS builder
+            WORKDIR /app
+            COPY pom.xml .
+            RUN mvn dependency:go-offline
+            COPY src ./src
+            RUN mvn clean package -DskipTests
+            
+            FROM eclipse-temurin:17-jre-alpine AS production
+            WORKDIR /app
+            COPY --from=builder /app/target/*.jar app.jar
+            RUN addgroup -S spring && adduser -S spring -G spring
+            USER spring:spring
+            EXPOSE 8080
+            ENTRYPOINT ["java", "-jar", "app.jar"]
+            """;
+    }
+
+    private String generatePythonDockerfile() {
+        return """
+            FROM python:3.11-slim AS builder
+            WORKDIR /app
+            COPY requirements.txt .
+            RUN pip install --user --no-cache-dir -r requirements.txt
+            
+            FROM python:3.11-slim AS production
+            WORKDIR /app
+            COPY --from=builder /root/.local /root/.local
+            COPY . .
+            ENV PATH=/root/.local/bin:$PATH
+            RUN useradd -m -u 1000 appuser && chown -R appuser:appuser /app
+            USER appuser
+            EXPOSE 8000
+            CMD ["python", "app.py"]
+            """;
+    }
+
+    private String generateStaticDockerfile() {
+        return """
+            FROM nginx:alpine AS production
+            COPY . /usr/share/nginx/html
+            RUN chown -R nginx:nginx /usr/share/nginx/html
+            USER nginx
+            EXPOSE 80
+            CMD ["nginx", "-g", "daemon off;"]
+            """;
+    }
+
+    /**
+     * Execute shell command
+     */
+    private void executeCommand(String command, File workingDir, int timeoutSeconds) throws Exception {
+        ProcessBuilder pb = new ProcessBuilder("sh", "-c", command);
+        pb.directory(workingDir);
+        pb.redirectErrorStream(true);
+
+        Process process = pb.start();
+
+        try (BufferedReader reader = new BufferedReader(
+                new InputStreamReader(process.getInputStream()))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                log.debug("Command output: {}", line);
+            }
+        }
+
+        boolean finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS);
+
+        if (!finished) {
+            process.destroyForcibly();
+            throw new BuildException("Command timed out after " + timeoutSeconds + " seconds");
+        }
+
+        int exitCode = process.exitValue();
+        if (exitCode != 0) {
+            throw new BuildException("Command failed with exit code: " + exitCode);
+        }
+    }
+
+    /**
+     * Get default build command for project type
+     */
     private String getDefaultBuildCommand(String projectType) {
         return switch (projectType) {
             case "REACT", "VUE" -> "npm run build";
-            case "NEXTJS" -> "npm run build";
-            case "SPRING_BOOT" -> "mvn package -DskipTests";
-            case "PYTHON" -> null; // No build needed
+            case "NEXTJS" -> "npm run build && npm run export";
+            case "SPRING_BOOT" -> "mvn clean package -DskipTests";
+            case "PYTHON" -> null; // Python usually doesn't need build
             default -> null;
         };
     }
 
-    private String getDefaultOutputDirectory(String projectType) {
+    /**
+     * Calculate cache hash based on dependency files
+     */
+    private String calculateCacheHash(File workspace, String projectType) throws Exception {
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+
+        List<String> dependencyFiles = getDependencyFiles(projectType);
+
+        for (String filename : dependencyFiles) {
+            File file = new File(workspace, filename);
+            if (file.exists()) {
+                byte[] fileBytes = Files.readAllBytes(file.toPath());
+                digest.update(fileBytes);
+            }
+        }
+
+        byte[] hash = digest.digest();
+        return Base64.getEncoder().encodeToString(hash);
+    }
+
+    private List<String> getDependencyFiles(String projectType) {
         return switch (projectType) {
-            case "REACT", "VUE" -> "build";
-            case "NEXTJS" -> ".next";
-            case "SPRING_BOOT" -> "target";
-            default -> null;
+            case "REACT", "VUE", "NEXTJS" ->
+                    Arrays.asList("package.json", "package-lock.json", "yarn.lock");
+            case "SPRING_BOOT" ->
+                    Arrays.asList("pom.xml", "build.gradle");
+            case "PYTHON" ->
+                    Arrays.asList("requirements.txt", "Pipfile.lock");
+            default -> Collections.emptyList();
         };
     }
 
-    private void createDefaultDockerfile(Deployment deployment, File workspace) throws IOException {
-        String dockerfileContent = generateDockerfileContent(deployment.getProjectType());
-        File dockerfile = new File(workspace, "Dockerfile");
-        Files.writeString(dockerfile.toPath(), dockerfileContent);
-        log.info("Created default Dockerfile for project type: {}", deployment.getProjectType());
-    }
+    /**
+     * Cache build result
+     */
+    private void cacheBuild(Long projectId, String imageTag, File workspace, String projectType) {
+        try {
+            String cacheHash = calculateCacheHash(workspace, projectType);
 
-    private String generateDockerfileContent(String projectType) {
-        return switch (projectType) {
-            case "REACT", "VUE", "NEXTJS" -> """
-                FROM node:18-alpine
-                WORKDIR /app
-                COPY package*.json ./
-                RUN npm install
-                COPY . .
-                RUN npm run build
-                RUN npm install -g serve
-                EXPOSE 3000
-                CMD ["serve", "-s", "build", "-l", "3000"]
-                """;
-            case "SPRING_BOOT" -> """
-                FROM openjdk:17-jdk-slim
-                WORKDIR /app
-                COPY target/*.jar app.jar
-                EXPOSE 8080
-                ENTRYPOINT ["java", "-jar", "app.jar"]
-                """;
-            case "PYTHON" -> """
-                FROM python:3.11-slim
-                WORKDIR /app
-                COPY requirements.txt .
-                RUN pip install --no-cache-dir -r requirements.txt
-                COPY . .
-                EXPOSE 8000
-                CMD ["python", "app.py"]
-                """;
-            default -> """
-                FROM nginx:alpine
-                COPY . /usr/share/nginx/html
-                EXPOSE 80
-                CMD ["nginx", "-g", "daemon off;"]
-                """;
-        };
-    }
+            BuildCache cache = BuildCache.builder()
+                    .projectId(projectId)
+                    .cacheHash(cacheHash)
+                    .cacheType("DOCKER_IMAGE")
+                    .cacheLocation(imageTag)
+                    .expiresAt(LocalDateTime.now().plusDays(7))
+                    .lastUsed(LocalDateTime.now())
+                    .build();
 
-    private void deleteDirectory(Path path) throws IOException {
-        if (Files.exists(path)) {
-            Files.walk(path)
-                    .sorted((a, b) -> b.compareTo(a))
-                    .forEach(p -> {
-                        try {
-                            Files.delete(p);
-                        } catch (IOException e) {
-                            log.warn("Failed to delete: {}", p);
-                        }
-                    });
+            buildCacheRepository.save(cache);
+            log.info("Build cached successfully");
+
+        } catch (Exception e) {
+            log.warn("Failed to cache build: {}", e.getMessage());
         }
     }
 
-    public void cleanupWorkspace(Deployment deployment) {
-        try {
-            String workspacePath = String.format("%s/project-%d/deployment-%d",
-                    workspaceBasePath, deployment.getProjectId(), deployment.getId());
+    private void updateCacheUsage(BuildCache cache) {
+        cache.setLastUsed(LocalDateTime.now());
+        buildCacheRepository.save(cache);
+    }
 
-            File workspaceDir = new File(workspacePath);
-            if (workspaceDir.exists()) {
-                deleteDirectory(workspaceDir.toPath());
-                log.info("Workspace cleaned up: {}", workspacePath);
+    /**
+     * Detect package manager from lock files
+     */
+    private String detectPackageManager(File workspace) {
+        if (new File(workspace, "yarn.lock").exists()) {
+            return "yarn";
+        } else if (new File(workspace, "pnpm-lock.yaml").exists()) {
+            return "pnpm";
+        }
+        return "npm";
+    }
+
+    /**
+     * Parse build arguments from JSON string
+     */
+    private Map<String, String> parseBuildArgs(String buildArgsJson) {
+        // Simple implementation - in production, use proper JSON parser
+        Map<String, String> args = new HashMap<>();
+        if (buildArgsJson != null && !buildArgsJson.isEmpty()) {
+            // Parse JSON format: {"key1":"value1","key2":"value2"}
+            String content = buildArgsJson.replaceAll("[{}\"\\s]", "");
+            String[] pairs = content.split(",");
+            for (String pair : pairs) {
+                String[] keyValue = pair.split(":");
+                if (keyValue.length == 2) {
+                    args.put(keyValue[0], keyValue[1]);
+                }
             }
-        } catch (IOException e) {
-            log.warn("Failed to cleanup workspace: {}", e.getMessage());
+        }
+        return args;
+    }
+
+    /**
+     * Get or create build configuration
+     */
+    private BuildConfiguration getBuildConfiguration(Long projectId) {
+        return buildConfigRepository.findByProjectId(projectId)
+                .orElseGet(() -> BuildConfiguration.builder()
+                        .projectId(projectId)
+                        .cacheEnabled(true)
+                        .parallelBuilds(false)
+                        .compressLayers(true)
+                        .useBuildkit(true)
+                        .dockerfilePath("Dockerfile")
+                        .dockerContext(".")
+                        .build());
+    }
+
+    /**
+     * Delete directory recursively
+     */
+    private void deleteDirectory(File directory) throws IOException {
+        if (directory.isDirectory()) {
+            File[] files = directory.listFiles();
+            if (files != null) {
+                for (File file : files) {
+                    deleteDirectory(file);
+                }
+            }
+        }
+        if (!directory.delete()) {
+            throw new IOException("Failed to delete: " + directory.getAbsolutePath());
         }
     }
 }

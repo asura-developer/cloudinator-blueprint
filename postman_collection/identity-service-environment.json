@@ -1,0 +1,90 @@
+{
+  "name": "Identity Service - Local Dev",
+  "values": [
+    {
+      "key": "base_url",
+      "value": "http://localhost:8080",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "gateway_url",
+      "value": "http://localhost:8081",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "client_id",
+      "value": "devops",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "client_secret",
+      "value": "Qwerty@2024",
+      "type": "secret",
+      "enabled": true
+    },
+    {
+      "key": "redirect_uri",
+      "value": "http://localhost:8081/login/oauth2/code/devops",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "access_token",
+      "value": "",
+      "type": "secret",
+      "enabled": true
+    },
+    {
+      "key": "refresh_token",
+      "value": "",
+      "type": "secret",
+      "enabled": true
+    },
+    {
+      "key": "token_type",
+      "value": "Bearer",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "code_verifier",
+      "value": "",
+      "type": "secret",
+      "enabled": true
+    },
+    {
+      "key": "code_challenge",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "username",
+      "value": "admin",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "password",
+      "value": "Qwerty@2024",
+      "type": "secret",
+      "enabled": true
+    },
+    {
+      "key": "user_uuid",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "registered_username",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    }
+  ],
+  "_postman_variable_scope": "environment"
+}

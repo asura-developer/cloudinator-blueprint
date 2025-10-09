@@ -1,12 +1,14 @@
 package istad.co.identity.features.auth;
 
 import istad.co.identity.base.BasedMessage;
+import istad.co.identity.base.BasedResponse;
 import istad.co.identity.features.auth.dto.ChangePasswordRequest;
 import istad.co.identity.features.auth.dto.LoginRequest;
 import istad.co.identity.features.auth.dto.RegisterRequest;
 import istad.co.identity.features.user.dto.UserResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -16,34 +18,47 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequestMapping("/api/v1/auth")
 @RequiredArgsConstructor
+@Slf4j
 public class AuthController {
 
     private final AuthService authService;
 
-    @ResponseStatus(HttpStatus.CREATED)
     @PostMapping("/register")
-    ResponseEntity<?> register(@Valid @RequestBody RegisterRequest registerRequest) {
-        return ResponseEntity.ok(authService.register(registerRequest));
+    @ResponseStatus(HttpStatus.CREATED)
+    public ResponseEntity<BasedResponse<UserResponse>> register(
+            @Valid @RequestBody RegisterRequest request) {
+        UserResponse response = authService.register(request);
+        return ResponseEntity.ok(new BasedResponse<UserResponse>()
+                .setPayload(response));
     }
 
     @PostMapping("/login")
-    ResponseEntity<?> login(@Valid @RequestBody LoginRequest loginRequest) {
-        return ResponseEntity.ok(authService.login(loginRequest));
+    public ResponseEntity<BasedResponse<UserResponse>> login(
+            @Valid @RequestBody LoginRequest request) {
+        log.info("Login request: {}", request);
+        UserResponse response = authService.login(request);
+        System.out.println("Login successful for user: " + response);
+        return ResponseEntity.ok(new BasedResponse<UserResponse>()
+                .setPayload(response));
     }
 
-    @PreAuthorize("hasAnyAuthority('SCOPE_USER', 'SCOPE_profile')")
     @GetMapping("/me")
-    UserResponse findMe(Authentication authentication) {
-        return authService.findMe(authentication);
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<BasedResponse<UserResponse>> getCurrentUser(
+            Authentication authentication) {
+        UserResponse response = authService.findByUsername(authentication.getName());
+        return ResponseEntity.ok(new BasedResponse<UserResponse>()
+                .setPayload(response));
     }
 
-    @PreAuthorize("hasAnyAuthority('SCOPE_USER', 'SCOPE_profile')")
-    @PutMapping("/me/change-password")
-    BasedMessage changePassword(Authentication authentication,
-                                @Valid @RequestBody ChangePasswordRequest changePasswordRequest) {
-        authService.changePassword(authentication, changePasswordRequest);
-        return new BasedMessage("Password has been changed");
+    @PutMapping("/change-password")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<BasedMessage> changePassword(
+            Authentication authentication,
+            @Valid @RequestBody ChangePasswordRequest request) {
+        authService.changePassword(authentication, request);
+        return ResponseEntity.ok(new BasedMessage("Password changed successfully"));
     }
-
-
 }
+
+

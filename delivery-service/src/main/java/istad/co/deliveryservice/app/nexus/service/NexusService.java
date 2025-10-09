@@ -133,4 +133,55 @@ public class NexusService {
         return String.format("%s/repository/%s/project-%s/deployment-%s/%s",
                 nexusUrl, rawRepository, projectId, deploymentId, fileName);
     }
+
+    public String uploadArtifactWithPath(File file, String customPath, String fileName)
+            throws IOException, ParseException {
+        String uploadUrl = String.format("%s/repository/%s/%s/%s",
+                nexusUrl, rawRepository, customPath, fileName);
+
+        log.info("Uploading artifact to Nexus: {}", uploadUrl);
+
+        try (CloseableHttpClient httpClient = createHttpClient()) {
+            HttpPut putRequest = new HttpPut(uploadUrl);
+            putRequest.setEntity(new FileEntity(file, ContentType.APPLICATION_OCTET_STREAM));
+
+            try (CloseableHttpResponse response = httpClient.execute(putRequest)) {
+                int statusCode = response.getCode();
+
+                if (statusCode >= 200 && statusCode < 300) {
+                    log.info("Artifact uploaded successfully: {}", uploadUrl);
+                    return uploadUrl;
+                } else {
+                    String responseBody = EntityUtils.toString(response.getEntity());
+                    throw new IOException("Failed to upload artifact. Status: " +
+                            statusCode + ", Response: " + responseBody);
+                }
+            }
+        }
+    }
+
+    /**
+     * Delete artifact from Nexus
+     */
+    public void deleteArtifact(String artifactPath) throws IOException {
+        String deleteUrl = String.format("%s/repository/%s/%s",
+                nexusUrl, rawRepository, artifactPath);
+
+        log.info("Deleting artifact from Nexus: {}", deleteUrl);
+
+        try (CloseableHttpClient httpClient = createHttpClient()) {
+            org.apache.hc.client5.http.classic.methods.HttpDelete deleteRequest =
+                    new org.apache.hc.client5.http.classic.methods.HttpDelete(deleteUrl);
+
+            try (CloseableHttpResponse response = httpClient.execute(deleteRequest)) {
+                int statusCode = response.getCode();
+
+                if (statusCode >= 200 && statusCode < 300) {
+                    log.info("Artifact deleted successfully: {}", artifactPath);
+                } else {
+                    throw new IOException("Failed to delete artifact. Status: " + statusCode);
+                }
+            }
+        }
+    }
 }

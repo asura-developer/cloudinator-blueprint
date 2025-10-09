@@ -1,0 +1,629 @@
+{
+  "info": {
+    "name": "Identity Service API",
+    "description": "Complete API collection for Identity Service with OAuth2 integration",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://localhost:8080",
+      "type": "string"
+    },
+    {
+      "key": "gateway_url",
+      "value": "http://localhost:8081",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "OAuth2 Flow",
+      "item": [
+        {
+          "name": "1. Generate PKCE Challenge",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "// Generate PKCE code verifier and challenge",
+                  "function base64URLEncode(str) {",
+                  "    return str.toString('base64')",
+                  "        .replace(/\\+/g, '-')",
+                  "        .replace(/\\//g, '_')",
+                  "        .replace(/=/g, '');",
+                  "}",
+                  "",
+                  "function sha256(buffer) {",
+                  "    return CryptoJS.SHA256(buffer);",
+                  "}",
+                  "",
+                  "// Generate random code verifier (43-128 characters)",
+                  "const codeVerifier = base64URLEncode(CryptoJS.lib.WordArray.random(32));",
+                  "pm.environment.set(\"code_verifier\", codeVerifier);",
+                  "",
+                  "// Generate code challenge (SHA256 of verifier)",
+                  "const codeChallenge = base64URLEncode(sha256(codeVerifier));",
+                  "pm.environment.set(\"code_challenge\", codeChallenge);",
+                  "",
+                  "console.log(\"Code Verifier:\", codeVerifier);",
+                  "console.log(\"Code Challenge:\", codeChallenge);",
+                  "",
+                  "// Build authorization URL",
+                  "const authUrl = `${pm.environment.get('base_url')}/oauth2/authorize?response_type=code&client_id=${pm.environment.get('client_id')}&redirect_uri=${encodeURIComponent(pm.environment.get('redirect_uri'))}&scope=openid%20profile&code_challenge=${codeChallenge}&code_challenge_method=S256`;",
+                  "",
+                  "console.log(\"\\n=== AUTHORIZATION URL ===\");",
+                  "console.log(authUrl);",
+                  "console.log(\"\\nCopy this URL and open it in your browser to login\");",
+                  "console.log(\"After login, copy the 'code' parameter from the redirect URL\");"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/oauth2/authorize?response_type=code&client_id={{client_id}}&redirect_uri={{redirect_uri}}&scope=openid profile&code_challenge={{code_challenge}}&code_challenge_method=S256",
+              "host": ["{{base_url}}"],
+              "path": ["oauth2", "authorize"],
+              "query": [
+                {
+                  "key": "response_type",
+                  "value": "code"
+                },
+                {
+                  "key": "client_id",
+                  "value": "{{client_id}}"
+                },
+                {
+                  "key": "redirect_uri",
+                  "value": "{{redirect_uri}}"
+                },
+                {
+                  "key": "scope",
+                  "value": "openid profile"
+                },
+                {
+                  "key": "code_challenge",
+                  "value": "{{code_challenge}}"
+                },
+                {
+                  "key": "code_challenge_method",
+                  "value": "S256"
+                }
+              ]
+            },
+            "description": "Run this request to generate PKCE codes. Check the Console for the authorization URL to open in browser."
+          },
+          "response": []
+        },
+        {
+          "name": "2. Exchange Code for Token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    var jsonData = pm.response.json();",
+                  "    pm.environment.set(\"access_token\", jsonData.access_token);",
+                  "    pm.environment.set(\"refresh_token\", jsonData.refresh_token);",
+                  "    pm.environment.set(\"token_type\", jsonData.token_type);",
+                  "    ",
+                  "    console.log(\"✓ Access token saved!\");",
+                  "    console.log(\"✓ Refresh token saved!\");",
+                  "    console.log(\"Token expires in:\", jsonData.expires_in, \"seconds\");",
+                  "} else {",
+                  "    console.error(\"Failed to get token:\", pm.response.text());",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded"
+              }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "grant_type",
+                  "value": "authorization_code",
+                  "type": "text"
+                },
+                {
+                  "key": "code",
+                  "value": "PASTE_AUTHORIZATION_CODE_HERE",
+                  "type": "text",
+                  "description": "Replace with code from browser redirect URL"
+                },
+                {
+                  "key": "redirect_uri",
+                  "value": "{{redirect_uri}}",
+                  "type": "text"
+                },
+                {
+                  "key": "client_id",
+                  "value": "{{client_id}}",
+                  "type": "text"
+                },
+                {
+                  "key": "client_secret",
+                  "value": "{{client_secret}}",
+                  "type": "text"
+                },
+                {
+                  "key": "code_verifier",
+                  "value": "{{code_verifier}}",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{base_url}}/oauth2/token",
+              "host": ["{{base_url}}"],
+              "path": ["oauth2", "token"]
+            },
+            "description": "Exchange authorization code for access token. Paste the code from step 1 in the body."
+          },
+          "response": []
+        },
+        {
+          "name": "3. Refresh Token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    var jsonData = pm.response.json();",
+                  "    pm.environment.set(\"access_token\", jsonData.access_token);",
+                  "    if (jsonData.refresh_token) {",
+                  "        pm.environment.set(\"refresh_token\", jsonData.refresh_token);",
+                  "    }",
+                  "    console.log(\"✓ Token refreshed!\");",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded"
+              }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "grant_type",
+                  "value": "refresh_token",
+                  "type": "text"
+                },
+                {
+                  "key": "refresh_token",
+                  "value": "{{refresh_token}}",
+                  "type": "text"
+                },
+                {
+                  "key": "client_id",
+                  "value": "{{client_id}}",
+                  "type": "text"
+                },
+                {
+                  "key": "client_secret",
+                  "value": "{{client_secret}}",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{base_url}}/oauth2/token",
+              "host": ["{{base_url}}"],
+              "path": ["oauth2", "token"]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Authentication",
+      "item": [
+        {
+          "name": "Register User",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 201 || pm.response.code === 200) {",
+                  "    var jsonData = pm.response.json();",
+                  "    if (jsonData.payload) {",
+                  "        pm.environment.set(\"user_uuid\", jsonData.payload.uuid);",
+                  "        pm.environment.set(\"registered_username\", jsonData.payload.username);",
+                  "        console.log(\"✓ User registered:\", jsonData.payload.username);",
+                  "    }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"testuser\",\n  \"email\": \"testuser@example.com\",\n  \"password\": \"Test@1234\",\n  \"confirmedPassword\": \"Test@1234\",\n  \"firstName\": \"Test\",\n  \"lastName\": \"User\",\n  \"acceptTerms\": true\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/auth/register",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "auth", "register"]
+            },
+            "description": "Register a new user. Email verification token will be sent."
+          },
+          "response": []
+        },
+        {
+          "name": "Login (Direct - Without OAuth2)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    var jsonData = pm.response.json();",
+                  "    if (jsonData.payload) {",
+                  "        console.log(\"✓ Login successful:\", jsonData.payload.username);",
+                  "    }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"admin\",\n  \"password\": \"Qwerty@2024\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/auth/login",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "auth", "login"]
+            },
+            "description": "Direct login endpoint (returns user info, not JWT token)"
+          },
+          "response": []
+        },
+        {
+          "name": "Get Current User (OAuth2)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/auth/me",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "auth", "me"]
+            },
+            "description": "Get authenticated user profile (requires OAuth2 token)"
+          },
+          "response": []
+        },
+        {
+          "name": "Change Password",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"oldPassword\": \"Qwerty@2024\",\n  \"password\": \"NewPassword@2024\",\n  \"confirmedPassword\": \"NewPassword@2024\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/auth/me/change-password",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "auth", "me", "change-password"]
+            },
+            "description": "Change password for authenticated user"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Email Verification",
+      "item": [
+        {
+          "name": "Verify Email",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"testuser\",\n  \"token\": \"123456\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/auth/email-verification",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "auth", "email-verification"]
+            },
+            "description": "Verify email with 6-digit token sent via email"
+          },
+          "response": []
+        },
+        {
+          "name": "Resend Verification Token",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"testuser\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/auth/email-verification/token",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "auth", "email-verification", "token"]
+            },
+            "description": "Resend email verification token"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "User Management (Admin)",
+      "item": [
+        {
+          "name": "Create User (Admin)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"newuser\",\n  \"email\": \"newuser@example.com\",\n  \"password\": \"Password@123\",\n  \"authorities\": [\"USER\"]\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/users",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "users"]
+            },
+            "description": "Create new user (admin only)"
+          },
+          "response": []
+        },
+        {
+          "name": "Get User by Username",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/users/admin",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "users", "admin"]
+            },
+            "description": "Get user details by username"
+          },
+          "response": []
+        },
+        {
+          "name": "List All Users (Admin)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/users?pageNumber=0&pageSize=25",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "users"],
+              "query": [
+                {
+                  "key": "pageNumber",
+                  "value": "0"
+                },
+                {
+                  "key": "pageSize",
+                  "value": "25"
+                }
+              ]
+            },
+            "description": "Get paginated list of users (admin only)"
+          },
+          "response": []
+        },
+        {
+          "name": "Reset User Password (Admin)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "PUT",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/users/testuser/reset-password",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "users", "testuser", "reset-password"]
+            },
+            "description": "Reset user password (returns new password)"
+          },
+          "response": []
+        },
+        {
+          "name": "Enable User (Admin)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "PUT",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/users/testuser/enable",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "users", "testuser", "enable"]
+            },
+            "description": "Enable user account"
+          },
+          "response": []
+        },
+        {
+          "name": "Disable User (Admin)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "PUT",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/users/testuser/disable",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "users", "testuser", "disable"]
+            },
+            "description": "Disable user account"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Gateway Protected Routes",
+      "item": [
+        {
+          "name": "Test Gateway Hello",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{gateway_url}}/api/v1/security/hello",
+              "host": ["{{gateway_url}}"],
+              "path": ["api", "v1", "security", "hello"]
+            },
+            "description": "Test protected gateway endpoint"
+          },
+          "response": []
+        }
+      ]
+    }
+  ]
+}

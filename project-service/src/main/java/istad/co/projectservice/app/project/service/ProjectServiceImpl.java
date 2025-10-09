@@ -44,6 +44,15 @@ public class ProjectServiceImpl implements ProjectService{
 
     private static final String PROJECT_EVENTS_TOPIC = "project-events";
 
+
+    @Override
+    public List<ProjectDTO> getAllProjects() {
+        return projectRepository.findAll()
+                .stream()
+                .map(this::mapToDTO)
+                .collect(Collectors.toList());
+    }
+
     @Override
     @Transactional
     public ProjectDTO createProject(CreateProjectRequest request) {

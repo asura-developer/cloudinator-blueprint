@@ -1,5 +1,6 @@
 package istad.co.identity.security;
 
+import istad.co.identity.domain.User;
 import istad.co.identity.security.custom.CustomUserDetails;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -35,10 +36,8 @@ import java.util.Set;
 @Slf4j
 public class SecurityConfig {
 
-
     private final UserDetailsService userDetailsService;
     private final PasswordEncoder passwordEncoder;
-
 
     @Bean
     DaoAuthenticationProvider daoAuthenticationProvider() {
@@ -48,12 +47,10 @@ public class SecurityConfig {
         return authenticationProvider;
     }
 
-
     @Bean
     AuthorizationServerSettings authorizationServerSettings() {
         return AuthorizationServerSettings.builder().build();
     }
-
 
     @Bean
     @Order(1)
@@ -65,23 +62,18 @@ public class SecurityConfig {
                 .cors(AbstractHttpConfigurer::disable)
                 .csrf(AbstractHttpConfigurer::disable)
                 .getConfigurer(OAuth2AuthorizationServerConfigurer.class)
-                /*.authorizationEndpoint(endpoint -> endpoint
-                        .consentPage("/oauth2/consent")
-                )*/
                 .oidc(Customizer.withDefaults());
 
         http
                 .exceptionHandling(ex -> ex
                         .defaultAuthenticationEntryPointFor(
-                                new LoginUrlAuthenticationEntryPoint("/login"),
+                                new LoginUrlAuthenticationEntryPoint("/oauth2/login"),
                                 new MediaTypeRequestMatcher(MediaType.TEXT_HTML)
                         )
                 );
 
-
         return http.build();
     }
-
 
     @Bean
     @Order(2)
@@ -89,70 +81,81 @@ public class SecurityConfig {
 
         http
                 .authorizeHttpRequests(auth -> auth
-                        .anyRequest()
+                        .requestMatchers(
+                                "/oauth2/login",
+                                "/oauth2/register",
+                                "/login",
+                                "/error",
+                                "/css/**",
+                                "/js/**",
+                                "/images/**"
+                        ).permitAll()
+                        .requestMatchers("/api/v1/auth/register", "/api/v1/auth/login").permitAll()
+                        .anyRequest().authenticated()
+                )
+                .formLogin(form -> form
+                        .loginPage("/oauth2/login")
+                        .loginProcessingUrl("/login")
+                        // Remove or comment out the defaultSuccessUrl to allow OAuth2 flow to continue
+                        // .defaultSuccessUrl("/", true)
                         .permitAll()
                 )
-
                 .oauth2ResourceServer(oauth2 -> oauth2
                         .jwt(Customizer.withDefaults())
                 )
-                .formLogin(Customizer.withDefaults())
-                /*.formLogin(form -> form
-                        .loginPage("/oauth2/login")
-                        .usernameParameter("gp_account")
-                        .passwordParameter("gp_password")
-                )*/
                 .cors(AbstractHttpConfigurer::disable)
                 .csrf(AbstractHttpConfigurer::disable);
 
         return http.build();
     }
 
-
     @Bean
     OAuth2TokenCustomizer<JwtEncodingContext> tokenCustomizer() {
         return context -> {
-
-            // TODO: Custom JWT with authorization_code grant type and Authentication
             Authentication authentication = context.getPrincipal();
-            CustomUserDetails customUserDetails = (CustomUserDetails) authentication.getPrincipal();
 
-            if (context.getTokenType().getValue().equals("id_token")) {
-                context.getClaims().claim("sovanra", "Ruos Sovanra");
-            }
+            log.info("Token Customizer Authentication: {}", authentication);
+            log.info("Token Customizer: {}", context.getTokenType().getValue());
 
-            if (context.getTokenType().getValue().equals("access_token")) {
-                Set<String> scopes = new HashSet<>(context.getAuthorizedScopes());
-                authentication
-                        .getAuthorities()
-                        .forEach(grantedAuthority -> scopes.add(grantedAuthority.getAuthority()));
-                context.getClaims()
-                        .id(authentication.getName())
-                        .subject(authentication.getName())
-                        .claim("scope", scopes)
-                        .claim("uuid", customUserDetails.getUser().getUuid());
+            if (authentication.getPrincipal() instanceof CustomUserDetails) {
+                CustomUserDetails customUserDetails = (CustomUserDetails) authentication.getPrincipal();
+                User user = customUserDetails.getUser();
+
+                log.info("Token Customizer User: {}", user);
+
+                if (context.getTokenType().getValue().equals("id_token")) {
+                    // Only add claims if values are not null
+                    if (user.getEmail() != null) {
+                        context.getClaims().claim("email", user.getEmail());
+                    }
+                    if (user.getFirstName() != null) {
+                        context.getClaims().claim("firstName", user.getFirstName());
+                    }
+                    if (user.getLastName() != null) {
+                        context.getClaims().claim("lastName", user.getLastName());
+                    }
+                }
+
+                if (context.getTokenType().getValue().equals("access_token")) {
+                    Set<String> scopes = new HashSet<>(context.getAuthorizedScopes());
+                    authentication.getAuthorities()
+                            .forEach(grantedAuthority -> scopes.add(grantedAuthority.getAuthority()));
+
+                    context.getClaims()
+                            .id(authentication.getName())
+                            .subject(authentication.getName())
+                            .claim("scope", scopes);
+
+                    // Only add optional claims if not null
+                    if (user.getUuid() != null) {
+                        context.getClaims().claim("uuid", user.getUuid());
+                    }
+                    if (user.getEmail() != null) {
+                        context.getClaims().claim("email", user.getEmail());
+                    }
+                }
             }
         };
     }
-
-
-    /*@Bean
-    JwtAuthenticationConverter jwtAuthenticationConverter() {
-
-        Converter<Jwt, Collection<GrantedAuthority>> jwtGrantedAuthoritiesConverter = jwt -> {
-            Collection<String> scopes = jwt.getClaimAsStringList("scope");
-
-            scopes.forEach(s -> log.info("Scope: {}", s));
-
-            return scopes.stream()
-                    .map(SimpleGrantedAuthority::new)
-                    .collect(Collectors.toList());
-        };
-
-        var jwtAuthenticationConverter = new JwtAuthenticationConverter();
-        jwtAuthenticationConverter.setJwtGrantedAuthoritiesConverter(jwtGrantedAuthoritiesConverter);
-
-        return jwtAuthenticationConverter;
-    }*/
 
 }

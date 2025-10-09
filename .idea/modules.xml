@@ -2,12 +2,16 @@
 <project version="4">
   <component name="ProjectModuleManager">
     <modules>
+      <module fileurl="file://$PROJECT_DIR$/.idea/modules/billing-service.main.iml" filepath="$PROJECT_DIR$/.idea/modules/billing-service.main.iml" />
       <module fileurl="file://$PROJECT_DIR$/.idea/cloudinator.iml" filepath="$PROJECT_DIR$/.idea/cloudinator.iml" />
+      <module fileurl="file://$PROJECT_DIR$/.idea/modules/database-service.main.iml" filepath="$PROJECT_DIR$/.idea/modules/database-service.main.iml" />
       <module fileurl="file://$PROJECT_DIR$/.idea/modules/delivery-service.main.iml" filepath="$PROJECT_DIR$/.idea/modules/delivery-service.main.iml" />
       <module fileurl="file://$PROJECT_DIR$/.idea/modules/identity.main.iml" filepath="$PROJECT_DIR$/.idea/modules/identity.main.iml" />
       <module fileurl="file://$PROJECT_DIR$/.idea/modules/infrastructure-service.main.iml" filepath="$PROJECT_DIR$/.idea/modules/infrastructure-service.main.iml" />
+      <module fileurl="file://$PROJECT_DIR$/.idea/modules/istad.co.identity.main.iml" filepath="$PROJECT_DIR$/.idea/modules/istad.co.identity.main.iml" />
       <module fileurl="file://$PROJECT_DIR$/.idea/modules/notification-service.main.iml" filepath="$PROJECT_DIR$/.idea/modules/notification-service.main.iml" />
       <module fileurl="file://$PROJECT_DIR$/.idea/modules/project-service.main.iml" filepath="$PROJECT_DIR$/.idea/modules/project-service.main.iml" />
+      <module fileurl="file://$PROJECT_DIR$/.idea/modules/subscription-service.main.iml" filepath="$PROJECT_DIR$/.idea/modules/subscription-service.main.iml" />
     </modules>
   </component>
 </project>

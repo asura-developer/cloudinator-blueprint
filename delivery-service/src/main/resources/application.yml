@@ -4,6 +4,7 @@ server:
 spring:
   application:
     name: delivery-service
+
   datasource:
     url: jdbc:postgresql://localhost:5432/cloudinator_db
     username: postgres
@@ -20,6 +21,10 @@ spring:
     properties:
       hibernate:
         dialect: org.hibernate.dialect.PostgreSQLDialect
+        jdbc:
+          batch_size: 20
+        order_inserts: true
+        order_updates: true
 
   kafka:
     bootstrap-servers: localhost:9092
@@ -33,16 +38,27 @@ spring:
       properties:
         spring.json.trusted.packages: "*"
 
+  task:
+    execution:
+      pool:
+        core-size: 10
+        max-size: 20
+        queue-capacity: 100
+
 # Kubernetes Configuration
 kubernetes:
   config-path: ${HOME}/.kube/config
+  namespace: default
   namespace-prefix: paas-
+  deployment:
+    replicas: 2
+    timeout-seconds: 300
+  health-check:
+    max-retries: 10
+    retry-delay-seconds: 5
 
 # Docker Configuration
 docker:
-  # For Unix/Linux/Mac: unix:///var/run/docker.sock
-  # For Windows: npipe:////./pipe/docker_engine
-  # For TCP: tcp://localhost:2375
   host: tcp://localhost:2375
   registry:
     url: localhost:5000
@@ -50,14 +66,14 @@ docker:
     password: admin
     insecure: true
 
-# Jenkins Configuration (self-hosted)
+# Jenkins Configuration
 jenkins:
   url: http://localhost:8080
   username: ${JENKINS_USERNAME:admin}
   token: ${JENKINS_TOKEN:119a8bec25423fa89f0949dd3972d7fc1c}
   job-template: paas-build-template
 
-# Nexus Configuration (replaces S3)
+# Nexus Configuration
 nexus:
   url: http://localhost:8081
   username: admin
@@ -73,15 +89,53 @@ git:
 
 # Build Configuration
 build:
+  workspace-base-path: /tmp/paas-workspaces
   workspace-cleanup: true
   max-concurrent-builds: 5
   timeout-minutes: 30
+  max-retries: 2
+  cache:
+    enabled: true
+    type: DOCKER_LAYER
+    ttl-days: 7
+    max-size-gb: 50
+  multi-stage:
+    enabled: true
+    parallel-stages: true
+  optimization:
+    compress-layers: true
+    remove-dev-dependencies: true
+    minify-assets: true
+  frameworks:
+    nodejs:
+      versions: [14, 16, 18, 20]
+      default: 18
+    java:
+      versions: [11, 17, 21]
+      default: 17
+    python:
+      versions: [3.9, 3.10, 3.11, 3.12]
+      default: 3.11
 
-management:
-  endpoints:
-    web:
-      exposure:
-        include: health,info,metrics,prometheus
-  health:
-    kubernetes:
+# Build queue configuration
+queue:
+  redis:
+    host: localhost
+    port: 6379
+  max-queue-size: 100
+  priority-levels: 3
+
+# Enhanced Deployment Features
+deployment:
+  strategies:
+    blue-green:
       enabled: true
+      switch-mode: INSTANT
+      health-check-duration-seconds: 30
+    canary:
+      enabled: true
+      default-initial-percentage: 10
+      default-increment: 10
+      default-duration-minutes: 10
+      auto-promote: false
+      auto-rollback: true

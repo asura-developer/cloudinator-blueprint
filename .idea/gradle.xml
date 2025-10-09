@@ -4,10 +4,26 @@
   <component name="GradleSettings">
     <option name="linkedExternalProjectsSettings">
       <GradleProjectSettings>
+        <option name="externalProjectPath" value="$PROJECT_DIR$/billing-service" />
+        <option name="modules">
+          <set>
+            <option value="$PROJECT_DIR$/billing-service" />
+          </set>
+        </option>
+      </GradleProjectSettings>
+      <GradleProjectSettings>
         <option name="externalProjectPath" value="$PROJECT_DIR$/config-server" />
         <option name="modules">
           <set>
             <option value="$PROJECT_DIR$/config-server" />
+          </set>
+        </option>
+      </GradleProjectSettings>
+      <GradleProjectSettings>
+        <option name="externalProjectPath" value="$PROJECT_DIR$/database-service" />
+        <option name="modules">
+          <set>
+            <option value="$PROJECT_DIR$/database-service" />
           </set>
         </option>
       </GradleProjectSettings>
@@ -72,6 +88,14 @@
         <option name="modules">
           <set>
             <option value="$PROJECT_DIR$/project-service" />
+          </set>
+        </option>
+      </GradleProjectSettings>
+      <GradleProjectSettings>
+        <option name="externalProjectPath" value="$PROJECT_DIR$/subscription-service" />
+        <option name="modules">
+          <set>
+            <option value="$PROJECT_DIR$/subscription-service" />
           </set>
         </option>
       </GradleProjectSettings>

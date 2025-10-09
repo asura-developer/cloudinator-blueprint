@@ -49,6 +49,7 @@ dependencies {
 
     // Kubernetes Client
     implementation 'io.fabric8:kubernetes-client:6.8.1'
+    implementation 'io.kubernetes:client-java:18.0.1'
 
     // Docker Java API
     implementation 'com.github.docker-java:docker-java-core:3.3.4'

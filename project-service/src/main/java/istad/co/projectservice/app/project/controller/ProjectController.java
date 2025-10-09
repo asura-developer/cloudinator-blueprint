@@ -22,6 +22,12 @@ public class ProjectController {
 
     private final ProjectService projectService;
 
+    @GetMapping
+    public ResponseEntity<List<ProjectDTO>> getAllProjects() {
+        List<ProjectDTO> projects = projectService.getAllProjects();
+        return ResponseEntity.ok(projects);
+    }
+
     @PostMapping
     public ResponseEntity<ProjectDTO> createProject(@Valid @RequestBody CreateProjectRequest request) {
         ProjectDTO project = projectService.createProject(request);

@@ -11,6 +11,8 @@ import java.util.List;
 
 public interface ProjectService {
 
+    List<ProjectDTO> getAllProjects();
+
     ProjectDTO createProject(CreateProjectRequest request);
 
     ProjectDTO getProjectById(Long id);

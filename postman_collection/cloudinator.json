@@ -1,0 +1,587 @@
+{
+  "info": {
+    "name": "DevOps OAuth2 Testing Collection",
+    "description": "Complete OAuth2 Authorization Code Flow with PKCE testing for Identity Service and Gateway",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "identity_base_url",
+      "value": "http://localhost:8080",
+      "type": "string"
+    },
+    {
+      "key": "gateway_base_url",
+      "value": "http://localhost:8081",
+      "type": "string"
+    },
+    {
+      "key": "client_id",
+      "value": "devops",
+      "type": "string"
+    },
+    {
+      "key": "client_secret",
+      "value": "Qwerty@2024",
+      "type": "string"
+    },
+    {
+      "key": "redirect_uri",
+      "value": "http://localhost:8081/login/oauth2/code/devops",
+      "type": "string"
+    },
+    {
+      "key": "access_token",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "refresh_token",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "authorization_code",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "code_verifier",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "code_challenge",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "1. User Management",
+      "item": [
+        {
+          "name": "Register New User",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"testuser\",\n  \"email\": \"testuser@example.com\",\n  \"password\": \"Test@123456\",\n  \"confirmedPassword\": \"Test@123456\",\n  \"acceptTerms\": \"true\"\n}"
+            },
+            "url": {
+              "raw": "{{identity_base_url}}/api/v1/auth/register",
+              "host": ["{{identity_base_url}}"],
+              "path": ["api", "v1", "auth", "register"]
+            }
+          }
+        },
+        {
+          "name": "Login User (Direct)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"admin\",\n  \"password\": \"Qwerty@2024\"\n}"
+            },
+            "url": {
+              "raw": "{{identity_base_url}}/api/v1/auth/login",
+              "host": ["{{identity_base_url}}"],
+              "path": ["api", "v1", "auth", "login"]
+            }
+          }
+        },
+        {
+          "name": "Create User (Admin)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"newuser\",\n  \"email\": \"newuser@example.com\",\n  \"password\": \"Password@123\",\n  \"confirmedPassword\": \"Password@123\",\n  \"acceptTerms\": \"true\",\n  \"authorities\": [\"USER\"]\n}"
+            },
+            "url": {
+              "raw": "{{identity_base_url}}/api/v1/users",
+              "host": ["{{identity_base_url}}"],
+              "path": ["api", "v1", "users"]
+            }
+          }
+        },
+        {
+          "name": "Get All Users",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{identity_base_url}}/api/v1/users?pageNumber=0&pageSize=10",
+              "host": ["{{identity_base_url}}"],
+              "path": ["api", "v1", "users"],
+              "query": [
+                {
+                  "key": "pageNumber",
+                  "value": "0"
+                },
+                {
+                  "key": "pageSize",
+                  "value": "10"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get User by Username",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{identity_base_url}}/api/v1/users/admin",
+              "host": ["{{identity_base_url}}"],
+              "path": ["api", "v1", "users", "admin"]
+            }
+          }
+        },
+        {
+          "name": "Get Current User (Me)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{identity_base_url}}/api/v1/users/me",
+              "host": ["{{identity_base_url}}"],
+              "path": ["api", "v1", "users", "me"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Password Management",
+      "item": [
+        {
+          "name": "Change Password",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"oldPassword\": \"Qwerty@2024\",\n  \"password\": \"NewPassword@2024\",\n  \"confirmedPassword\": \"NewPassword@2024\"\n}"
+            },
+            "url": {
+              "raw": "{{identity_base_url}}/api/v1/auth/change-password",
+              "host": ["{{identity_base_url}}"],
+              "path": ["api", "v1", "auth", "change-password"]
+            }
+          }
+        },
+        {
+          "name": "Forgot Password",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"admin\"\n}"
+            },
+            "url": {
+              "raw": "{{identity_base_url}}/api/v1/auth/forgot-password",
+              "host": ["{{identity_base_url}}"],
+              "path": ["api", "v1", "auth", "forgot-password"]
+            }
+          }
+        },
+        {
+          "name": "Change Forgot Password",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"admin\",\n  \"token\": \"YOUR_TOKEN_FROM_EMAIL\",\n  \"password\": \"NewPassword@2024\",\n  \"confirmPassword\": \"NewPassword@2024\"\n}"
+            },
+            "url": {
+              "raw": "{{identity_base_url}}/api/v1/auth/change-forgot-password",
+              "host": ["{{identity_base_url}}"],
+              "path": ["api", "v1", "auth", "change-forgot-password"]
+            }
+          }
+        },
+        {
+          "name": "Reset Password (Admin)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{identity_base_url}}/api/v1/users/testuser/reset-password",
+              "host": ["{{identity_base_url}}"],
+              "path": ["api", "v1", "users", "testuser", "reset-password"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. OAuth2 Authorization Flow",
+      "item": [
+        {
+          "name": "Step 1: Get Authorization Code (Browser)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{identity_base_url}}/oauth2/authorize?response_type=code&client_id={{client_id}}&redirect_uri={{redirect_uri}}&scope=openid profile email&code_challenge={{code_challenge}}&code_challenge_method=S256",
+              "host": ["{{identity_base_url}}"],
+              "path": ["oauth2", "authorize"],
+              "query": [
+                {
+                  "key": "response_type",
+                  "value": "code"
+                },
+                {
+                  "key": "client_id",
+                  "value": "{{client_id}}"
+                },
+                {
+                  "key": "redirect_uri",
+                  "value": "{{redirect_uri}}"
+                },
+                {
+                  "key": "scope",
+                  "value": "openid profile email"
+                },
+                {
+                  "key": "code_challenge",
+                  "value": "{{code_challenge}}",
+                  "description": "Generate using Pre-request Script"
+                },
+                {
+                  "key": "code_challenge_method",
+                  "value": "S256"
+                }
+              ]
+            },
+            "description": "Open this URL in browser, login, and copy the authorization code from redirect URL"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "// Generate PKCE code_verifier and code_challenge",
+                  "function base64URLEncode(str) {",
+                  "    return str.toString(CryptoJS.enc.Base64)",
+                  "        .replace(/\\+/g, '-')",
+                  "        .replace(/\\//g, '_')",
+                  "        .replace(/=/g, '');",
+                  "}",
+                  "",
+                  "function sha256(buffer) {",
+                  "    return CryptoJS.SHA256(buffer);",
+                  "}",
+                  "",
+                  "var verifier = base64URLEncode(CryptoJS.lib.WordArray.random(32));",
+                  "var challenge = base64URLEncode(sha256(verifier));",
+                  "",
+                  "pm.collectionVariables.set('code_verifier', verifier);",
+                  "pm.collectionVariables.set('code_challenge', challenge);",
+                  "",
+                  "console.log('Code Verifier:', verifier);",
+                  "console.log('Code Challenge:', challenge);"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Step 2: Exchange Code for Token",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded"
+              },
+              {
+                "key": "Authorization",
+                "value": "Basic {{base64_credentials}}",
+                "description": "Base64 encoded client_id:client_secret"
+              }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "grant_type",
+                  "value": "authorization_code",
+                  "type": "text"
+                },
+                {
+                  "key": "code",
+                  "value": "{{authorization_code}}",
+                  "type": "text",
+                  "description": "Paste code from Step 1"
+                },
+                {
+                  "key": "redirect_uri",
+                  "value": "{{redirect_uri}}",
+                  "type": "text"
+                },
+                {
+                  "key": "code_verifier",
+                  "value": "{{code_verifier}}",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{identity_base_url}}/oauth2/token",
+              "host": ["{{identity_base_url}}"],
+              "path": ["oauth2", "token"]
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "// Generate Basic Auth header",
+                  "var clientId = pm.collectionVariables.get('client_id');",
+                  "var clientSecret = pm.collectionVariables.get('client_secret');",
+                  "var credentials = clientId + ':' + clientSecret;",
+                  "var base64Credentials = CryptoJS.enc.Base64.stringify(CryptoJS.enc.Utf8.parse(credentials));",
+                  "pm.collectionVariables.set('base64_credentials', base64Credentials);"
+                ],
+                "type": "text/javascript"
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "var jsonData = pm.response.json();",
+                  "pm.collectionVariables.set('access_token', jsonData.access_token);",
+                  "pm.collectionVariables.set('refresh_token', jsonData.refresh_token);",
+                  "console.log('Access Token:', jsonData.access_token);"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Step 3: Refresh Token",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded"
+              },
+              {
+                "key": "Authorization",
+                "value": "Basic {{base64_credentials}}"
+              }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "grant_type",
+                  "value": "refresh_token",
+                  "type": "text"
+                },
+                {
+                  "key": "refresh_token",
+                  "value": "{{refresh_token}}",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{identity_base_url}}/oauth2/token",
+              "host": ["{{identity_base_url}}"],
+              "path": ["oauth2", "token"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "var jsonData = pm.response.json();",
+                  "pm.collectionVariables.set('access_token', jsonData.access_token);",
+                  "if (jsonData.refresh_token) {",
+                  "    pm.collectionVariables.set('refresh_token', jsonData.refresh_token);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get JWKS",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{identity_base_url}}/oauth2/jwks",
+              "host": ["{{identity_base_url}}"],
+              "path": ["oauth2", "jwks"]
+            }
+          }
+        },
+        {
+          "name": "Get OIDC Configuration",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{identity_base_url}}/.well-known/openid-configuration",
+              "host": ["{{identity_base_url}}"],
+              "path": [".well-known", "openid-configuration"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Gateway Protected Routes",
+      "item": [
+        {
+          "name": "Gateway Hello (Protected)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{gateway_base_url}}/api/v1/security/hello",
+              "host": ["{{gateway_base_url}}"],
+              "path": ["api", "v1", "security", "hello"]
+            }
+          }
+        },
+        {
+          "name": "Gateway - Get Me via Proxy",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{gateway_base_url}}/identity/api/v1/users/me",
+              "host": ["{{gateway_base_url}}"],
+              "path": ["identity", "api", "v1", "users", "me"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. User Account Management",
+      "item": [
+        {
+          "name": "Enable User",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{identity_base_url}}/api/v1/users/testuser/enable",
+              "host": ["{{identity_base_url}}"],
+              "path": ["api", "v1", "users", "testuser", "enable"]
+            }
+          }
+        },
+        {
+          "name": "Disable User",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{identity_base_url}}/api/v1/users/testuser/disable",
+              "host": ["{{identity_base_url}}"],
+              "path": ["api", "v1", "users", "testuser", "disable"]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

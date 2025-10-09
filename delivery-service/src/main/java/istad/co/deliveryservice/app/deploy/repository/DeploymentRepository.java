@@ -29,5 +29,8 @@ public interface DeploymentRepository extends JpaRepository<Deployment, Long> {
             "AND d.createdAt >= :startDate")
     Long countDeploymentsInPeriod(@Param("projectId") Long projectId,
                                   @Param("startDate") LocalDateTime startDate);
+
+    List<Deployment> findByProjectIdAndCreatedAtBetween(
+            Long projectId, LocalDateTime startDate, LocalDateTime endDate);
 }
 

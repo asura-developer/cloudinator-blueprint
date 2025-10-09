@@ -5,14 +5,17 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
+import java.time.LocalDateTime;
 import java.time.LocalTime;
 
-@NoArgsConstructor
 @Getter
 @Setter
+@NoArgsConstructor
 @Entity
-@Table(name = "email_verification_tokens")
-public class EmailVerificationToken  {
+@Table(name = "email_verification_tokens", indexes = {
+        @Index(name = "idx_email_verification_user", columnList = "user_id")
+})
+public class EmailVerificationToken {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -22,9 +25,16 @@ public class EmailVerificationToken  {
     private String token;
 
     @Column(nullable = false)
-    private LocalTime expiration;
+    private LocalDateTime expiration;
 
-    @OneToOne
+    @OneToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "user_id", nullable = false)
     private User user;
 
+    @Column(name = "verified", columnDefinition = "BOOLEAN DEFAULT FALSE")
+    private Boolean verified = false;
+
+    public boolean isExpired() {
+        return LocalDateTime.now().isAfter(expiration);
+    }
 }

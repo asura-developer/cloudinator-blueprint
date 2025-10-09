@@ -18,4 +18,6 @@ public interface AuthService {
 
     UserResponse login(LoginRequest loginRequest);
 
+    UserResponse findByUsername(String username);
+
 }

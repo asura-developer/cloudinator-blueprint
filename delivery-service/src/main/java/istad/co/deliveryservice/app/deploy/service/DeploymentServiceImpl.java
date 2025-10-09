@@ -1,7 +1,7 @@
 package istad.co.deliveryservice.app.deploy.service;
 
-
 import istad.co.deliveryservice.app.build.service.BuildService;
+import istad.co.deliveryservice.app.buildQueueService.service.BuildQueueService;
 import istad.co.deliveryservice.app.client.project.ProjectServiceClient;
 import istad.co.deliveryservice.app.client.project.dto.ProjectInfo;
 import istad.co.deliveryservice.app.deploy.dto.CreateDeploymentRequest;
@@ -12,9 +12,17 @@ import istad.co.deliveryservice.app.deploy.repository.DeploymentRepository;
 import istad.co.deliveryservice.app.deploy.repository.DeploymentStepRepository;
 import istad.co.deliveryservice.app.k8s.service.KubernetesService;
 import istad.co.deliveryservice.app.nexus.service.NexusService;
+import istad.co.deliveryservice.app.stategyDeployment.repository.DeploymentStrategyRepository;
+import istad.co.deliveryservice.app.stategyDeployment.service.BlueGreenDeploymentService;
+import istad.co.deliveryservice.app.stategyDeployment.service.CanaryDeploymentService;
+import istad.co.deliveryservice.app.stategyDeployment.service.DeploymentHookService;
+import istad.co.deliveryservice.app.stategyDeployment.service.DeploymentStrategyService;
 import istad.co.deliveryservice.domain.Deployment;
 import istad.co.deliveryservice.domain.DeploymentStep;
+import istad.co.deliveryservice.domain.DeploymentStrategy;
+import istad.co.deliveryservice.domain.status.BuildPriority;
 import istad.co.deliveryservice.domain.status.DeploymentStatus;
+import istad.co.deliveryservice.domain.status.HookTrigger;
 import istad.co.deliveryservice.domain.status.StepStatus;
 import istad.co.deliveryservice.event.DeploymentEvent;
 import istad.co.deliveryservice.exception.BuildException;
@@ -43,21 +51,27 @@ public class DeploymentServiceImpl implements DeploymentService {
     private final DeploymentStepRepository deploymentStepRepository;
     private final KafkaTemplate<String, Object> kafkaTemplate;
     private final BuildService buildService;
+    private final BuildQueueService buildQueueService;
     private final KubernetesService kubernetesService;
     private final NexusService nexusService;
     private final ProjectServiceClient projectServiceClient;
+    private final CanaryDeploymentService canaryService;
+    private final BlueGreenDeploymentService blueGreenService;
+    private final DeploymentStrategyService strategyService;
+    private final DeploymentStrategyRepository strategyRepository;
+    private final DeploymentHookService hookService;
 
     private static final String DEPLOYMENT_EVENTS_TOPIC = "deployment-events";
+    private static final String WORKSPACE_BASE_PATH = "/tmp/paas-workspaces";
 
+    @Override
     @Transactional
     public DeploymentDTO createDeployment(CreateDeploymentRequest request) {
         log.info("Creating deployment for project: {}, environment: {}",
                 request.getProjectId(), request.getEnvironmentId());
 
-        // Fetch project details from Project Service
         ProjectInfo projectInfo = projectServiceClient.getProjectInfo(request.getProjectId());
 
-        // Create deployment entity
         Deployment deployment = Deployment.builder()
                 .projectId(request.getProjectId())
                 .environmentId(request.getEnvironmentId())
@@ -74,21 +88,19 @@ public class DeploymentServiceImpl implements DeploymentService {
                 .build();
 
         deployment = deploymentRepository.save(deployment);
-
-        // Create deployment steps
         createDeploymentSteps(deployment);
 
-        // Publish event
-        publishDeploymentEvent("deployment.triggered", deployment);
+        BuildPriority priority = determinePriority(deployment);
+        buildQueueService.enqueue(deployment, priority);
 
-        // Start async deployment
+        publishDeploymentEvent("deployment.triggered", deployment);
         processDeploymentAsync(deployment.getId());
 
         log.info("Deployment created successfully: {}", deployment.getId());
         return mapToDTO(deployment);
     }
 
-    @Async
+    @Async("taskExecutor")
     public void processDeploymentAsync(Long deploymentId) {
         try {
             processDeployment(deploymentId);
@@ -105,7 +117,6 @@ public class DeploymentServiceImpl implements DeploymentService {
 
         log.info("Starting deployment process: {}", deploymentId);
 
-        // Update status to BUILDING
         deployment.setStatus(DeploymentStatus.BUILDING);
         deployment.setBuildStartTime(LocalDateTime.now());
         deploymentRepository.save(deployment);
@@ -118,22 +129,14 @@ public class DeploymentServiceImpl implements DeploymentService {
         StringBuilder buildLogs = new StringBuilder();
 
         try {
-            // Execute each step
             for (DeploymentStep step : steps) {
-                executeStep(step, deployment, workspace, buildLogs);
+                workspace = executeStep(step, deployment, workspace, buildLogs);
 
                 if (step.getStatus() == StepStatus.FAILED) {
                     throw new BuildException("Step failed: " + step.getStepName());
                 }
-
-                // Store workspace reference
-                if (step.getStepName().equals("Clone Repository") && workspace == null) {
-                    workspace = new File(String.format("%s/project-%d/deployment-%d",
-                            "/tmp/paas-workspaces", deployment.getProjectId(), deployment.getId()));
-                }
             }
 
-            // Upload build logs to Nexus
             String logsUrl = nexusService.uploadBuildLogs(
                     buildLogs.toString(),
                     deployment.getProjectId().toString(),
@@ -141,7 +144,6 @@ public class DeploymentServiceImpl implements DeploymentService {
             );
             deployment.setBuildLogsUrl(logsUrl);
 
-            // Mark as READY
             deployment.setStatus(DeploymentStatus.READY);
             deployment.setDeployEndTime(LocalDateTime.now());
             deployment.setDeploymentUrl(generateDeploymentUrl(deployment));
@@ -154,15 +156,14 @@ public class DeploymentServiceImpl implements DeploymentService {
             log.error("Deployment failed", e);
             handleDeploymentFailure(deploymentId, e.getMessage());
         } finally {
-            // Cleanup workspace
-            if (workspace != null) {
+            if (workspace != null && workspace.exists()) {
                 buildService.cleanupWorkspace(deployment);
             }
         }
     }
 
     @Transactional
-    protected void executeStep(DeploymentStep step, Deployment deployment,
+    protected File executeStep(DeploymentStep step, Deployment deployment,
                                File workspace, StringBuilder buildLogs) {
         log.info("Executing step: {} for deployment: {}", step.getStepName(), deployment.getId());
 
@@ -170,93 +171,13 @@ public class DeploymentServiceImpl implements DeploymentService {
         step.setStartedAt(LocalDateTime.now());
         deploymentStepRepository.save(step);
 
+        if (workspace == null) {
+            workspace = new File(String.format("%s/project-%d/deployment-%d",
+                    WORKSPACE_BASE_PATH, deployment.getProjectId(), deployment.getId()));
+        }
+
         try {
-            String stepLog = "";
-
-            switch (step.getStepName()) {
-                case "Initialize":
-                    stepLog = "Initializing deployment environment...";
-                    buildLogs.append(stepLog).append("\n");
-                    Thread.sleep(1000);
-                    break;
-
-                case "Clone Repository":
-                    stepLog = "Cloning repository: " + deployment.getRepositoryUrl();
-                    buildLogs.append(stepLog).append("\n");
-                    workspace = buildService.cloneRepository(deployment);
-                    stepLog = "Repository cloned to: " + workspace.getAbsolutePath();
-                    buildLogs.append(stepLog).append("\n");
-                    break;
-
-                case "Install Dependencies":
-                    stepLog = "Installing dependencies for " + deployment.getProjectType();
-                    buildLogs.append(stepLog).append("\n");
-                    buildService.installDependencies(deployment, workspace);
-                    stepLog = "Dependencies installed successfully";
-                    buildLogs.append(stepLog).append("\n");
-                    break;
-
-                case "Run Build":
-                    stepLog = "Building project...";
-                    buildLogs.append(stepLog).append("\n");
-                    buildService.buildProject(deployment, workspace);
-                    stepLog = "Build completed successfully";
-                    buildLogs.append(stepLog).append("\n");
-                    break;
-
-                case "Create Docker Image":
-                    stepLog = "Creating Docker image...";
-                    buildLogs.append(stepLog).append("\n");
-                    String image = buildService.createDockerImage(deployment, workspace);
-                    deployment.setDockerImage(image);
-                    deploymentRepository.save(deployment);
-                    stepLog = "Docker image created: " + image;
-                    buildLogs.append(stepLog).append("\n");
-                    break;
-
-                case "Push to Registry":
-                    stepLog = "Pushing image to registry...";
-                    buildLogs.append(stepLog).append("\n");
-                    buildService.pushToRegistry(deployment.getDockerImage());
-                    stepLog = "Image pushed successfully";
-                    buildLogs.append(stepLog).append("\n");
-                    break;
-
-                case "Deploy to Kubernetes":
-                    stepLog = "Deploying to Kubernetes...";
-                    buildLogs.append(stepLog).append("\n");
-                    deployment.setStatus(DeploymentStatus.DEPLOYING);
-                    deployment.setDeployStartTime(LocalDateTime.now());
-                    deploymentRepository.save(deployment);
-
-                    kubernetesService.deployToKubernetes(
-                            deployment.getProjectId(),
-                            deployment.getEnvironmentId(),
-                            deployment.getDockerImage()
-                    );
-                    stepLog = "Deployed to Kubernetes successfully";
-                    buildLogs.append(stepLog).append("\n");
-                    break;
-
-                case "Health Check":
-                    stepLog = "Verifying deployment health...";
-                    buildLogs.append(stepLog).append("\n");
-                    kubernetesService.verifyDeployment(
-                            deployment.getProjectId(),
-                            deployment.getEnvironmentId()
-                    );
-                    stepLog = "Health check passed";
-                    buildLogs.append(stepLog).append("\n");
-                    break;
-
-                case "Finalize":
-                    stepLog = "Finalizing deployment...";
-                    buildLogs.append(stepLog).append("\n");
-                    Thread.sleep(1000);
-                    stepLog = "Deployment finalized successfully";
-                    buildLogs.append(stepLog).append("\n");
-                    break;
-            }
+            String stepLog = executeStepLogic(step.getStepName(), deployment, workspace, buildLogs);
 
             step.setStatus(StepStatus.COMPLETED);
             step.setCompletedAt(LocalDateTime.now());
@@ -276,8 +197,105 @@ public class DeploymentServiceImpl implements DeploymentService {
         }
 
         deploymentStepRepository.save(step);
+        return workspace;
     }
 
+    private String executeStepLogic(String stepName, Deployment deployment,
+                                    File workspace, StringBuilder buildLogs) throws Exception {
+        StringBuilder stepLog = new StringBuilder();
+
+        switch (stepName) {
+            case "Initialize":
+                stepLog.append("Initializing deployment environment...");
+                buildLogs.append(stepLog).append("\n");
+                Thread.sleep(1000);
+                break;
+
+            case "Clone Repository":
+                stepLog.append("Cloning repository: ").append(deployment.getRepositoryUrl());
+                buildLogs.append(stepLog).append("\n");
+                workspace = buildService.cloneRepository(deployment);
+                stepLog.append("\nRepository cloned to: ").append(workspace.getAbsolutePath());
+                buildLogs.append("Repository cloned to: ").append(workspace.getAbsolutePath()).append("\n");
+                break;
+
+            case "Install Dependencies":
+                stepLog.append("Installing dependencies for ").append(deployment.getProjectType());
+                buildLogs.append(stepLog).append("\n");
+                buildService.installDependencies(deployment, workspace);
+                stepLog.append("\nDependencies installed successfully");
+                buildLogs.append("Dependencies installed successfully\n");
+                break;
+
+            case "Run Build":
+                stepLog.append("Building project...");
+                buildLogs.append(stepLog).append("\n");
+                buildService.buildProject(deployment, workspace);
+                stepLog.append("\nBuild completed successfully");
+                buildLogs.append("Build completed successfully\n");
+                break;
+
+            case "Create Docker Image":
+                stepLog.append("Creating Docker image...");
+                buildLogs.append(stepLog).append("\n");
+                String image = buildService.createDockerImage(deployment, workspace);
+                deployment.setDockerImage(image);
+                deploymentRepository.save(deployment);
+                stepLog.append("\nDocker image created: ").append(image);
+                buildLogs.append("Docker image created: ").append(image).append("\n");
+                break;
+
+            case "Push to Registry":
+                stepLog.append("Pushing image to registry...");
+                buildLogs.append(stepLog).append("\n");
+                buildService.pushToRegistry(deployment.getDockerImage());
+                stepLog.append("\nImage pushed successfully");
+                buildLogs.append("Image pushed successfully\n");
+                break;
+
+            case "Deploy to Kubernetes":
+                stepLog.append("Deploying to Kubernetes...");
+                buildLogs.append(stepLog).append("\n");
+                deployment.setStatus(DeploymentStatus.DEPLOYING);
+                deployment.setDeployStartTime(LocalDateTime.now());
+                deploymentRepository.save(deployment);
+
+                kubernetesService.deployToKubernetes(
+                        deployment.getProjectId(),
+                        deployment.getEnvironmentId(),
+                        deployment.getDockerImage()
+                );
+                stepLog.append("\nDeployed to Kubernetes successfully");
+                buildLogs.append("Deployed to Kubernetes successfully\n");
+                break;
+
+            case "Health Check":
+                stepLog.append("Verifying deployment health...");
+                buildLogs.append(stepLog).append("\n");
+                kubernetesService.verifyDeployment(
+                        deployment.getProjectId(),
+                        deployment.getEnvironmentId()
+                );
+                stepLog.append("\nHealth check passed");
+                buildLogs.append("Health check passed\n");
+                break;
+
+            case "Finalize":
+                stepLog.append("Finalizing deployment...");
+                buildLogs.append(stepLog).append("\n");
+                Thread.sleep(1000);
+                stepLog.append("\nDeployment finalized successfully");
+                buildLogs.append("Deployment finalized successfully\n");
+                break;
+
+            default:
+                throw new IllegalArgumentException("Unknown step: " + stepName);
+        }
+
+        return stepLog.toString();
+    }
+
+    @Override
     @Transactional
     public DeploymentDTO rollbackDeployment(Long deploymentId) {
         log.info("Rolling back deployment: {}", deploymentId);
@@ -285,7 +303,6 @@ public class DeploymentServiceImpl implements DeploymentService {
         Deployment currentDeployment = deploymentRepository.findById(deploymentId)
                 .orElseThrow(() -> new ResourceNotFoundException("Deployment not found"));
 
-        // Find previous successful deployment
         Optional<Deployment> previousOpt = deploymentRepository
                 .findFirstByProjectIdAndEnvironmentIdAndStatusOrderByCreatedAtDesc(
                         currentDeployment.getProjectId(),
@@ -299,7 +316,6 @@ public class DeploymentServiceImpl implements DeploymentService {
 
         Deployment previous = previousOpt.get();
 
-        // Create rollback deployment
         Deployment rollback = Deployment.builder()
                 .projectId(currentDeployment.getProjectId())
                 .environmentId(currentDeployment.getEnvironmentId())
@@ -317,7 +333,6 @@ public class DeploymentServiceImpl implements DeploymentService {
 
         rollback = deploymentRepository.save(rollback);
 
-        // Execute rollback
         try {
             kubernetesService.deployToKubernetes(
                     rollback.getProjectId(),
@@ -342,6 +357,7 @@ public class DeploymentServiceImpl implements DeploymentService {
         return mapToDTO(rollback);
     }
 
+    @Override
     @Transactional(readOnly = true)
     public DeploymentDTO getDeployment(Long id) {
         Deployment deployment = deploymentRepository.findById(id)
@@ -349,21 +365,21 @@ public class DeploymentServiceImpl implements DeploymentService {
         return mapToDTO(deployment);
     }
 
+    @Override
     @Transactional(readOnly = true)
     public Page<DeploymentDTO> getProjectDeployments(Long projectId, Pageable pageable) {
         return deploymentRepository.findByProjectIdOrderByCreatedAtDesc(projectId, pageable)
                 .map(this::mapToDTO);
     }
 
+    @Override
     @Transactional(readOnly = true)
     public DeploymentLogsDTO getDeploymentLogs(Long id) {
         Deployment deployment = deploymentRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Deployment not found"));
 
-        // Try to get logs from Nexus first
         if (deployment.getBuildLogsUrl() != null) {
             try {
-                // Download logs from Nexus
                 String logsPath = extractNexusPath(deployment.getBuildLogsUrl());
                 File logsFile = nexusService.downloadArtifact(logsPath, "/tmp/build-logs.txt");
                 String logs = java.nio.file.Files.readString(logsFile.toPath());
@@ -372,38 +388,17 @@ public class DeploymentServiceImpl implements DeploymentService {
                 return DeploymentLogsDTO.builder()
                         .deploymentId(id)
                         .logs(logs)
-                        .isComplete(deployment.getStatus() == DeploymentStatus.READY ||
-                                deployment.getStatus() == DeploymentStatus.ERROR)
+                        .isComplete(isDeploymentComplete(deployment.getStatus()))
                         .build();
             } catch (Exception e) {
                 log.warn("Failed to download logs from Nexus: {}", e.getMessage());
             }
         }
 
-        // Fallback to database logs
-        StringBuilder logs = new StringBuilder();
-        List<DeploymentStep> steps = deploymentStepRepository.findByDeploymentIdOrderByStepOrder(id);
-
-        for (DeploymentStep step : steps) {
-            logs.append("=== ").append(step.getStepName()).append(" ===\n");
-            logs.append("Status: ").append(step.getStatus()).append("\n");
-            if (step.getLogs() != null) {
-                logs.append(step.getLogs()).append("\n");
-            }
-            if (step.getErrorMessage() != null) {
-                logs.append("Error: ").append(step.getErrorMessage()).append("\n");
-            }
-            logs.append("\n");
-        }
-
-        return DeploymentLogsDTO.builder()
-                .deploymentId(id)
-                .logs(logs.toString())
-                .isComplete(deployment.getStatus() == DeploymentStatus.READY ||
-                        deployment.getStatus() == DeploymentStatus.ERROR)
-                .build();
+        return buildLogsFromSteps(id, deployment);
     }
 
+    @Override
     @Transactional
     public void cancelDeployment(Long id) {
         log.info("Cancelling deployment: {}", id);
@@ -411,8 +406,7 @@ public class DeploymentServiceImpl implements DeploymentService {
         Deployment deployment = deploymentRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Deployment not found"));
 
-        if (deployment.getStatus() == DeploymentStatus.READY ||
-                deployment.getStatus() == DeploymentStatus.ERROR) {
+        if (isDeploymentComplete(deployment.getStatus())) {
             throw new IllegalStateException("Cannot cancel completed deployment");
         }
 
@@ -423,6 +417,61 @@ public class DeploymentServiceImpl implements DeploymentService {
 
         log.info("Deployment cancelled: {}", id);
     }
+
+    @Override
+    @Transactional
+    public DeploymentDTO createDeploymentWithStrategy(CreateDeploymentRequest request) {
+        log.info("Creating deployment with strategy for project: {}", request.getProjectId());
+
+        // Get deployment strategy
+        DeploymentStrategy strategy = strategyRepository
+                .findByProjectIdAndEnvironmentId(request.getProjectId(), request.getEnvironmentId())
+                .orElse(null);
+
+        // Create standard deployment
+        DeploymentDTO deployment = createDeployment(request);
+
+        // Execute pre-deploy hooks
+        Map<String, Object> hookContext = new HashMap<>();
+        hookContext.put("deploymentId", deployment.getId());
+        hookContext.put("projectId", request.getProjectId());
+        hookContext.put("commitSha", request.getCommitSha());
+        hookContext.put("branch", request.getBranch());
+
+        hookService.executeHooks(request.getProjectId(), HookTrigger.PRE_DEPLOY, hookContext);
+
+        // Apply deployment strategy
+        if (strategy != null) {
+            try {
+                switch (strategy.getStrategyType()) {
+                    case BLUE_GREEN -> {
+                        log.info("Applying blue-green deployment strategy");
+                        blueGreenService.startBlueGreenDeployment(
+                                request.getProjectId(),
+                                request.getEnvironmentId(),
+                                deployment.getDockerImage()
+                        );
+                    }
+                    case CANARY -> {
+                        log.info("Applying canary deployment strategy");
+                        canaryService.startCanaryDeployment(
+                                request.getProjectId(),
+                                request.getEnvironmentId(),
+                                deployment.getDockerImage()
+                        );
+                    }
+                    case ROLLING -> log.info("Using default rolling deployment");
+                    default -> log.info("Using default deployment strategy");
+                }
+            } catch (Exception e) {
+                log.error("Failed to apply deployment strategy", e);
+                throw new RuntimeException("Strategy application failed", e);
+            }
+        }
+
+        return deployment;
+    }
+
 
     private void createDeploymentSteps(Deployment deployment) {
         List<String> stepNames = Arrays.asList(
@@ -463,17 +512,45 @@ public class DeploymentServiceImpl implements DeploymentService {
         log.error("Deployment failed: {}, error: {}", deploymentId, errorMessage);
     }
 
+    private BuildPriority determinePriority(Deployment deployment) {
+        return deployment.getIsProduction() ? BuildPriority.HIGH : BuildPriority.NORMAL;
+    }
+
     private String generateDeploymentUrl(Deployment deployment) {
         return String.format("https://project-%d-env-%d.paas.local",
                 deployment.getProjectId(), deployment.getEnvironmentId());
     }
 
     private String extractNexusPath(String nexusUrl) {
-        // Extract path from Nexus URL
-        // Example: http://localhost:8081/repository/paas-artifacts/project-1/deployment-1/build-logs.txt
-        // Returns: project-1/deployment-1/build-logs.txt
         String[] parts = nexusUrl.split("/repository/[^/]+/");
         return parts.length > 1 ? parts[1] : "";
+    }
+
+    private boolean isDeploymentComplete(DeploymentStatus status) {
+        return status == DeploymentStatus.READY || status == DeploymentStatus.ERROR;
+    }
+
+    private DeploymentLogsDTO buildLogsFromSteps(Long deploymentId, Deployment deployment) {
+        StringBuilder logs = new StringBuilder();
+        List<DeploymentStep> steps = deploymentStepRepository.findByDeploymentIdOrderByStepOrder(deploymentId);
+
+        for (DeploymentStep step : steps) {
+            logs.append("=== ").append(step.getStepName()).append(" ===\n");
+            logs.append("Status: ").append(step.getStatus()).append("\n");
+            if (step.getLogs() != null) {
+                logs.append(step.getLogs()).append("\n");
+            }
+            if (step.getErrorMessage() != null) {
+                logs.append("Error: ").append(step.getErrorMessage()).append("\n");
+            }
+            logs.append("\n");
+        }
+
+        return DeploymentLogsDTO.builder()
+                .deploymentId(deploymentId)
+                .logs(logs.toString())
+                .isComplete(isDeploymentComplete(deployment.getStatus()))
+                .build();
     }
 
     private void publishDeploymentEvent(String eventType, Deployment deployment) {
@@ -541,5 +618,4 @@ public class DeploymentServiceImpl implements DeploymentService {
                 .errorMessage(step.getErrorMessage())
                 .build();
     }
-
 }

@@ -22,6 +22,7 @@ import org.springframework.security.oauth2.server.authorization.settings.TokenSe
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Set;
 import java.util.UUID;
@@ -64,6 +65,8 @@ public class Init {
             User adminUser = new User();
             adminUser.setUuid(UUID.randomUUID().toString());
             adminUser.setUsername("admin");
+            adminUser.setFirstName("Admin");
+            adminUser.setLastName("User");
             adminUser.setEmail("admin@devops.com");
             adminUser.setPassword(passwordEncoder.encode("Qwerty@2024"));
 
@@ -84,10 +87,6 @@ public class Init {
             adminAuthority.setUser(adminUser);
             adminAuthority.setAuthority(admin);
 
-//            UserAuthority bizAuthority = new UserAuthority();
-//            bizAuthority.setUser(adminUser);
-//            bizAuthority.setAuthority(businessOwner);
-
             adminUser.setUserAuthorities(Set.of(defaultUserAuthority, adminAuthority));
             // end setup user authorities for admin
 
@@ -101,45 +100,56 @@ public class Init {
     @PostConstruct
     void initOAuth2() {
 
-        TokenSettings tokenSettings = TokenSettings.builder()
-                .accessTokenFormat(OAuth2TokenFormat.SELF_CONTAINED)
-                .accessTokenTimeToLive(Duration.ofMinutes(1))
-                .build();
-
-        ClientSettings clientSettings = ClientSettings.builder()
-                .requireProofKey(true)
-                .requireAuthorizationConsent(false)
-                .build();
-
-        var web = RegisteredClient.withId(UUID.randomUUID().toString())
-                .clientId("devops")
-                .clientSecret(passwordEncoder.encode("Qwerty@2024")) // store in secret manager
-                .scopes(scopes -> {
-                    scopes.add(OidcScopes.OPENID);
-                    scopes.add(OidcScopes.PROFILE);
-                    scopes.add(OidcScopes.EMAIL);
-                })
-                .redirectUris(uris -> {
-                    uris.add("http://localhost:8081/login/oauth2/code/devops");
-                })
-                .postLogoutRedirectUris(uris -> {
-                    uris.add("http://localhost:8081");
-                })
-                .clientAuthenticationMethods(method -> {
-                    method.add(ClientAuthenticationMethod.CLIENT_SECRET_BASIC);
-                }) //TODO: grant_type:client_credentials, client_id & client_secret, redirect_uri
-                .authorizationGrantTypes(grantTypes -> {
-                    grantTypes.add(AuthorizationGrantType.AUTHORIZATION_CODE);
-                    grantTypes.add(AuthorizationGrantType.REFRESH_TOKEN);
-                })
-                .clientSettings(clientSettings)
-                .tokenSettings(tokenSettings)
-                .build();
-
         RegisteredClient registeredClient = jpaRegisteredClientRepository.findByClientId("devops");
 
         if (registeredClient == null) {
+            log.info("Initializing OAuth2 client 'devops'...");
+
+            TokenSettings tokenSettings = TokenSettings.builder()
+                    .accessTokenFormat(OAuth2TokenFormat.SELF_CONTAINED)
+                    .accessTokenTimeToLive(Duration.ofMinutes(30))  // Increased from 1 minute
+                    .refreshTokenTimeToLive(Duration.ofHours(24))
+                    .reuseRefreshTokens(true)
+                    .build();
+
+            ClientSettings clientSettings = ClientSettings.builder()
+                    .requireProofKey(true)  // PKCE enabled
+                    .requireAuthorizationConsent(false)
+                    .build();
+
+            var web = RegisteredClient.withId(UUID.randomUUID().toString())
+                    .clientId("devops")
+                    .clientIdIssuedAt(Instant.now())
+                    .clientSecret(passwordEncoder.encode("Qwerty@2024"))
+                    .clientName("DevOps Gateway Client")
+                    .scopes(scopes -> {
+                        scopes.add(OidcScopes.OPENID);
+                        scopes.add(OidcScopes.PROFILE);
+                        scopes.add(OidcScopes.EMAIL);
+                    })
+                    .redirectUris(uris -> {
+                        uris.add("http://localhost:8081/login/oauth2/code/devops");
+                    })
+                    .postLogoutRedirectUris(uris -> {
+                        uris.add("http://localhost:8081");
+                        uris.add("http://localhost:8081/");
+                    })
+                    .clientAuthenticationMethods(method -> {
+                        method.add(ClientAuthenticationMethod.CLIENT_SECRET_BASIC);
+                        method.add(ClientAuthenticationMethod.CLIENT_SECRET_POST);
+                    })
+                    .authorizationGrantTypes(grantTypes -> {
+                        grantTypes.add(AuthorizationGrantType.AUTHORIZATION_CODE);
+                        grantTypes.add(AuthorizationGrantType.REFRESH_TOKEN);
+                    })
+                    .clientSettings(clientSettings)
+                    .tokenSettings(tokenSettings)
+                    .build();
+
             jpaRegisteredClientRepository.save(web);
+            log.info("OAuth2 client 'devops' initialized successfully!");
+        } else {
+            log.info("OAuth2 client 'devops' already exists.");
         }
 
     }

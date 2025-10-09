@@ -1,33 +1,53 @@
 spring:
   application:
-    name: identity
+    name: identity-service
+
   datasource:
     url: jdbc:postgresql://localhost:5432/cloudinator_db
     username: postgres
-    password: 12345
+    password: ${DB_PASSWORD:12345}
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 5
+      connection-timeout: 30000
+
   jpa:
     hibernate:
-      ddl-auto: create
+      ddl-auto: create-drop
     properties:
       hibernate:
         dialect: org.hibernate.dialect.PostgreSQLDialect
-  mail:
-    host: smtp.gmail.com
-    port: 587
-    username: "vannraruos@gmail.com"
-    password: "klmcbchpzqszhlhz"
-    properties:
-      mail:
-        smtp:
-          auth: true
-          starttls:
-            enable: true
+        format_sql: true
+    show-sql: false
+
+  kafka:
+    bootstrap-servers: localhost:9092
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+
   security:
     oauth2:
       resourceserver:
         jwt:
           issuer-uri: http://localhost:8080
 
+  mail:
+    host: ${MAIL_HOST:smtp.gmail.com}
+    port: ${MAIL_PORT:587}
+    username: ${MAIL_USERNAME:your-email@gmail.com}
+    password: ${MAIL_PASSWORD:your-app-password}
+    properties:
+      mail:
+        smtp:
+          auth: true
+          starttls:
+            enable: true
+          connectiontimeout: 5000
+          timeout: 3000
+          writetimeout: 5000
+
+# Service Discovery
 eureka:
   client:
     service-url:
@@ -36,9 +56,35 @@ eureka:
     fetch-registry: true
   instance:
     prefer-ip-address: true
+    lease-renewal-interval-in-seconds: 30
+
+# Feign Clients
+services:
+  notification:
+    url: http://notification-service:8090
+
+# Resilience4j
+resilience4j:
+  circuitbreaker:
+    instances:
+      notificationService:
+        sliding-window-size: 10
+        minimum-number-of-calls: 5
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 10s
+
+# Actuator
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      show-details: always
 
 logging:
   level:
-    org:
-      springframework:
-        security: DEBUG
+    com.paas.identity: INFO
+    org.springframework.security: WARN
+    org.hibernate.SQL: DEBUG

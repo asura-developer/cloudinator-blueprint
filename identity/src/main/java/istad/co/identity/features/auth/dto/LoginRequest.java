@@ -1,11 +1,13 @@
 package istad.co.identity.features.auth.dto;
 
 import jakarta.validation.constraints.NotBlank;
+import lombok.Builder;
 
+@Builder
 public record LoginRequest(
-        @NotBlank
+        @NotBlank(message = "Username is required")
         String username,
-        @NotBlank
+
+        @NotBlank(message = "Password is required")
         String password
-) {
-}
+) {}

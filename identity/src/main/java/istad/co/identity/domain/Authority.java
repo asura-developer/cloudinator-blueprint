@@ -8,11 +8,13 @@ import lombok.Setter;
 
 import java.util.Set;
 
-@NoArgsConstructor
 @Getter
 @Setter
+@NoArgsConstructor
 @Entity
-@Table(name = "authorities")
+@Table(name = "authorities", indexes = {
+        @Index(name = "idx_authorities_name", columnList = "name")
+})
 public class Authority {
 
     @Id
@@ -22,8 +24,10 @@ public class Authority {
     @Column(unique = true, nullable = false, length = 48)
     private String name;
 
+    @Column(length = 256)
+    private String description;
+
     @OneToMany(mappedBy = "authority")
     @JsonBackReference
     private Set<UserAuthority> userAuthorities;
-
 }

@@ -15,6 +15,7 @@ import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.Objects;
 
@@ -62,7 +63,7 @@ public class EmailVerificationTokenServiceImpl implements EmailVerificationToken
     @Override
     public void generate(User user) {
 
-        LocalTime expiration = LocalTime.now().plusMinutes(3);
+        LocalDateTime expiration = LocalDateTime.now().plusMinutes(3);
 
         EmailVerificationToken emailVerificationToken = new EmailVerificationToken();
         emailVerificationToken.setToken(RandomUtil.generate6Digits());
@@ -88,7 +89,7 @@ public class EmailVerificationTokenServiceImpl implements EmailVerificationToken
 
     @Override
     public boolean isExpired(EmailVerificationToken token) {
-        return !token.getExpiration().isBefore(LocalTime.now());
+        return !token.getExpiration().isBefore(LocalDateTime.now());
     }
 
     @Override

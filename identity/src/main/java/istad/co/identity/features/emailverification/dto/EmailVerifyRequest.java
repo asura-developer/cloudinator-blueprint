@@ -10,5 +10,4 @@ public record EmailVerifyRequest(
 
         @NotBlank(message = "Token is required")
         String token
-) {
-}
+) {}

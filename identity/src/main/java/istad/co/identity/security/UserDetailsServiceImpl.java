@@ -20,15 +20,14 @@ public class UserDetailsServiceImpl implements UserDetailsService {
     @Override
     public UserDetails loadUserByUsername(String username) throws UsernameNotFoundException {
 
-        User user = userRepository.findByUsernameAndIsEnabledTrue(username)
-                .orElseThrow(() -> new UsernameNotFoundException("User with email " + username + " not found"));
+        User user = userRepository.findByUsernameWithAuthorities(username)
+                .orElseThrow(() -> new UsernameNotFoundException("User with username " + username + " not found"));
 
-        log.info("loadUserByUsername: {}", user);
+        log.info("loadUserByUsername: {}", username);
 
         CustomUserDetails customUserDetails = new CustomUserDetails();
         customUserDetails.setUser(user);
 
-        System.out.println(customUserDetails.getUsername());
 
         return customUserDetails;
     }
